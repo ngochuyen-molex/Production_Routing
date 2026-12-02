@@ -115,6 +115,13 @@ Nothing has been run against real SAP yet.
 - [ ] opc phase (TPM / workflow files) - not built in `routing run`. **For now run separately**
       with the existing commands (`routing opc add-tpm`, `add-workflow`, `delete-tpm`) after the SAP
       run (decided 2026-11-18); workflow inactivation has no generator yet
+- [x] add-workflow: one OpCenter workflow record per name (several can share a name, e.g.
+      `5019513530-5` had 3): ERP route name = workflow name first, then the highest `WorkflowId`;
+      Issues warning when duplicates exist. Check: `sql/verify_workflow_5019513530-5.sql` (2026-12-02)
+- [x] add-workflow: ERP Route revision = **active** ERP route revision (`ERPRouteBase.RevOfRcdId`),
+      looked up by ERP route name, not the workflow revision (3,698 workflows differ). Before:
+      new rev B of `5019513530-5` got `(B)`, which does not exist; now `(A)`. ERP route not in
+      OpCenter -> workflow revision + Issues warning (2026-12-02)
 
 ---
 

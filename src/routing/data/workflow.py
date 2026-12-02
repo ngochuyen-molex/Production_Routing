@@ -87,3 +87,26 @@ ORDER BY p.WorkflowName, ws.Sequence;
 
     with mssql_conn() as conn:
         return pd.read_sql(query, conn, params=list(workflow_names))
+
+
+def fetch_active_erp_route_revisions(route_names):
+    """Active ERP route revision (revision of record) per ERP route name: {name: revision}."""
+    route_names = list(dict.fromkeys(name for name in route_names if name))
+    if not route_names:
+        return {}
+
+    placeholders = ",".join(["?"] * len(route_names))
+    query = f"""
+SELECT
+    erb.ERPRouteName,
+    erp.ERPRouteRevision
+FROM [STDS].[EXCRSCh].ERPRouteBase erb WITH (NOLOCK)
+INNER JOIN [STDS].[EXCRSCh].ERPRoute erp WITH (NOLOCK)
+    ON erp.ERPRouteId = erb.RevOfRcdId
+WHERE erb.ERPRouteName IN ({placeholders});
+    """
+
+    with mssql_conn() as conn:
+        revision_df = pd.read_sql(query, conn, params=route_names)
+
+    return dict(zip(revision_df["ERPRouteName"].str.strip(), revision_df["ERPRouteRevision"].str.strip()))

@@ -1,6 +1,6 @@
 from pathlib import Path
 import pandas as pd
-from routing.data.workflow import fetch_workflow_steps as fetch_steps
+from routing.data.workflow import fetch_active_erp_route_revisions, fetch_workflow_steps as fetch_steps
 from routing.opc.tpm_common import clean_string, get_sql_connection, validate_input_columns
 from routing.opc.workflow_common import (
     build_source_candidates, fetch_sap_counters, prepare_targets, select_source_workflows, source_not_found_reason,
@@ -199,7 +199,7 @@ def build_erp_route(route_name, revision):
     return f"{route_name} ({revision})" if route_name and revision else route_name
 
 
-def build_workflow_rows(steps_df, workflow_name, revision, description, status, erp_route_name, source_workflow, block_order):
+def build_workflow_rows(steps_df, workflow_name, revision, description, status, erp_route_name, erp_revision, source_workflow, block_order):
     new_df = pd.DataFrame(index=steps_df.index)
 
     # existing revision is updated (status reset), new revision is inserted
@@ -213,8 +213,8 @@ def build_workflow_rows(steps_df, workflow_name, revision, description, status, 
     new_df["Status"] = status
     new_df["ECO"] = ""
 
-    # ERP route revision always matches the workflow revision, e.g. 5034780419-11 (B)
-    new_df["ERP Route"] = build_erp_route(erp_route_name, revision)
+    # ERP route revision = active revision (revision of record) of the ERP route, e.g. 5034783809-4 (B)
+    new_df["ERP Route"] = build_erp_route(erp_route_name, erp_revision)
 
     # Second Name and Spec always contain exactly the same value.
     new_df["StepName"] = steps_df["StepName"]
@@ -238,11 +238,20 @@ def build_workflow_rows(steps_df, workflow_name, revision, description, status, 
     return new_df
 
 
-def generate_new_workflows(prepared_df, source_df, existing_df, revision_map):
+def generate_new_workflows(prepared_df, source_df, existing_df, revision_map, active_erp_map):
     generated_frames = []
     missing_source_rows = []
     no_revision_rows = []
     revised_rows = []
+    missing_erp_rows = []
+
+    def erp_revision_for(input_row, route_name, fallback_revision):
+        # active ERP route revision; workflow revision when the ERP route is not in OpCenter
+        active_revision = active_erp_map.get(route_name)
+        if active_revision:
+            return active_revision
+        missing_erp_rows.append(build_log_row(input_row, f"ERP route {route_name} not in OpCenter, used workflow revision {fallback_revision}"))
+        return fallback_revision
 
     for _, input_row in prepared_df.iterrows():
         material = input_row["Material"]
@@ -268,13 +277,15 @@ def generate_new_workflows(prepared_df, source_df, existing_df, revision_map):
                 continue
 
             # existing workflow kept as is, only status reset
+            existing_route_name = existing_steps_df["ERPRouteName"].iloc[0] or target_workflow
             generated_frames.append(build_workflow_rows(
                 existing_steps_df,
                 target_workflow,
                 existing_revision,
                 existing_steps_df["WorkflowDescription"].iloc[0],
                 EXISTING_WORKFLOW_STATUS,
-                existing_steps_df["ERPRouteName"].iloc[0] or target_workflow,
+                existing_route_name,
+                erp_revision_for(input_row, existing_route_name, existing_revision),
                 "",
                 0
             ))
@@ -295,6 +306,7 @@ def generate_new_workflows(prepared_df, source_df, existing_df, revision_map):
             input_row["NewDescription"],
             material_source_df["Status"],
             target_workflow,
+            erp_revision_for(input_row, target_workflow, new_revision),
             source_workflow,
             1
         ))
@@ -309,7 +321,8 @@ def generate_new_workflows(prepared_df, source_df, existing_df, revision_map):
         generated_df,
         pd.DataFrame(missing_source_rows, columns=LOG_COLUMNS),
         pd.DataFrame(no_revision_rows, columns=LOG_COLUMNS),
-        pd.DataFrame(revised_rows, columns=["Material", "TargetWorkflowName", "ExistingRevision", "ExistingNewStatus", "NewRevision", "SourceWorkflowName"])
+        pd.DataFrame(revised_rows, columns=["Material", "TargetWorkflowName", "ExistingRevision", "ExistingNewStatus", "NewRevision", "SourceWorkflowName"]),
+        pd.DataFrame(missing_erp_rows, columns=LOG_COLUMNS).drop_duplicates()
     )
 
 
@@ -457,11 +470,16 @@ def main(input_file, output_file):
     existing_count = existing_df["WorkflowName"].nunique() if not existing_df.empty else 0
     print(f"Found {existing_count} existing target workflows.")
 
-    generated_df, missing_source_df, no_revision_df, revised_df = generate_new_workflows(
+    print("Loading active ERP route revisions...")
+    existing_route_names = existing_df["ERPRouteName"].tolist() if not existing_df.empty else []
+    active_erp_map = fetch_active_erp_route_revisions(target_workflows + existing_route_names)
+
+    generated_df, missing_source_df, no_revision_df, revised_df, missing_erp_df = generate_new_workflows(
         prepared_df,
         source_df,
         existing_df,
-        revision_map
+        revision_map,
+        active_erp_map
     )
 
     missing_source_df = source_not_found_reason(missing_source_df, candidate_df)
@@ -476,7 +494,8 @@ def main(input_file, output_file):
         (blank_key_df, "Skipped", "Blank Material or group counter"),
         (target_not_in_sap_df, "Generated with warning", ""),
         (duplicate_target_df, "Generated with warning", ""),
-        (duplicate_source_df, "Generated with warning", "")
+        (duplicate_source_df, "Generated with warning", ""),
+        (missing_erp_df, "Generated with warning", "")
     ])
 
     upload_df = build_upload_output(generated_df)
@@ -490,6 +509,7 @@ def main(input_file, output_file):
     print(f"No free revision: {len(no_revision_df)}.")
     print(f"Target counters not in SAP (warning): {len(target_not_in_sap_df)}.")
     print(f"Duplicate OpCenter workflow records (warning): {len(duplicate_target_df) + len(duplicate_source_df)}.")
+    print(f"ERP routes not in OpCenter (warning): {len(missing_erp_df)}.")
     print(f"Conflicting target inputs skipped: {len(conflict_df)}.")
     print(f"Blank Material/group counter rows skipped: {len(blank_key_df)}.")
 
