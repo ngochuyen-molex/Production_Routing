@@ -1,0 +1,162 @@
+cells:
+  - kind: 1
+    languageId: markdown
+    value: "## add-workflow: duplicate workflow records for 5019513530-5\r
+
+      \r
+
+      ### Problem\r
+
+      The UPDATE rows for the existing workflow `5019513530-5` had:\r
+
+      - 21 rows instead of 7 (each step 3 times)\r
+
+      - ERP Route `5019513530-4 (A)` instead of `5019513530-5 (A)`\r
+
+      - a broken \"to spec\" chain (e.g. `ASSY_prepare auto -> ASSY_prepare
+      auto`)\r
+
+      \r
+
+      The new revision B rows were correct.\r
+
+      \r
+
+      ### Cause\r
+
+      OpCenter has 3 workflow records named `5019513530-5`. The step query
+      matched on\r
+
+      name only, so it returned all 3, and the code took the ERP route of the
+      first one.\r
+
+      \r
+
+      | WorkflowId | ERP Route | Steps | Rank |\r
+
+      |---|---|---|---|\r
+
+      | ...41187 | 5019513530-5 (A) | 7 | 1 (kept) |\r
+
+      | ...41186 | 5019513530-4 (A) | 7 | 2 |\r
+
+      | ...41185 | 5019513530-4 (A) | 7 | 3 |\r
+
+      \r
+
+      ### Fix\r
+
+      Keep one record per workflow name:\r
+
+      1. ERP route name = workflow name\r
+
+      2. then the highest `WorkflowId` (created last)\r
+
+      \r
+
+      `LEAD()` (to spec) now runs per `WorkflowId`. If more than one record
+      exists,\r
+
+      a warning is written to the Issues sheet.\r
+
+      \r
+
+      Result: 7 UPDATE rows from `...41187`, ERP Route `5019513530-5 (A)`,
+      correct chain.\r
+
+      \r
+
+      ### Follow-up\r
+
+      `...41185` and `...41186` (all 3 created 2026-11-18 within 20 min) should
+      be\r
+
+      checked and cleaned up in OpCenter."
+    metadata: {}
+  - kind: 2
+    languageId: sql
+    value: "WITH wf_all AS (\r
+
+      \    SELECT\r
+
+      \        wfb.WorkflowBaseId,\r
+
+      \        wfb.WorkflowName,\r
+
+      \        wf.WorkflowId,\r
+
+      \        wf.WorkflowRevision,\r
+
+      \        wf.Description,\r
+
+      \        erb.ERPRouteName,\r
+
+      \        erp.ERPRouteRevision,\r
+
+      \        (SELECT COUNT(*) FROM [STDS].[EXCRSCh].WorkflowStep ws WHERE
+      ws.WorkflowId = wf.WorkflowId) AS StepCount,\r
+
+      \        COUNT(*) OVER (PARTITION BY wfb.WorkflowName) AS
+      DuplicateCount,\r
+
+      \        ROW_NUMBER() OVER (\r
+
+      \            PARTITION BY wfb.WorkflowName\r
+
+      \            ORDER BY\r
+
+      \                CASE WHEN erb.ERPRouteName = wfb.WorkflowName THEN 0 ELSE
+      1 END,  -- 1st: ERP route name = workflow name\r
+
+      \                wf.WorkflowId
+      DESC                                                -- 2nd: newest
+      record\r
+
+      \        ) AS rn\r
+
+      \    FROM [STDS].[EXCRSCh].Workflow wf\r
+
+      \    INNER JOIN [STDS].[EXCRSCh].WorkflowBase wfb WITH (NOLOCK)\r
+
+      \        ON wf.WorkflowId = wfb.RevOfRcdId\r
+
+      \    LEFT JOIN [STDS].[EXCRSCh].ERPRoute erp WITH (NOLOCK)\r
+
+      \        ON erp.ERPRouteId = CASE\r
+
+      \            WHEN wf.ERPRouteId = '0000000000000000' THEN (\r
+
+      \                SELECT eb.RevOfRcdId\r
+
+      \                FROM [STDS].[EXCRSCh].ERPRouteBase eb\r
+
+      \                WHERE eb.ERPRouteBaseId = wf.ERPRouteBaseId\r
+
+      \            )\r
+
+      \            ELSE wf.ERPRouteId\r
+
+      \        END\r
+
+      \    LEFT JOIN [STDS].[EXCRSCh].ERPRouteBase erb WITH (NOLOCK)\r
+
+      \        ON erb.ERPRouteBaseId = erp.ERPRouteBaseId\r
+
+      \    WHERE wfb.WorkflowName = '5019513530-5'\r
+
+      )\r
+
+      SELECT *\r
+
+      FROM wf_all\r
+
+      WHERE rn = 1          -- remove this line to see all 3 with their rank\r
+
+      ORDER BY WorkflowId;"
+    metadata: {}
+metadata:
+  conn:
+    id: E-zqQDPHWfRBKsq1WKNMW
+    name: MLXVHAVWPOPDB03
+  database: STDS
+  schema: dbo

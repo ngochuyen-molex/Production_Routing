@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="snowflake-source" content="cortex-agent-authored">
+<title>routing run - walkthrough with an example file</title>
+<script type="application/json" id="snowflake-report-metadata">
+{
+  "generated": "2026-11-27",
+  "intent": "Visual walkthrough of routing run: classes, objects, wrapping and call order, using an illustrative file.xlsx with one Add and one Delete row",
+  "dataSources": [{ "type": "file", "path": "src/routing/ (branch main, commit 945d554)" }],
+  "sections": [
+    { "id": "example", "title": "The example file", "producerNotes": "Illustrative values, not a real request file" },
+    { "id": "pipeline", "title": "One cell's journey", "producerNotes": "model/requests.py, model/row_state.py, model/result.py, pipelines/workbook.py" },
+    { "id": "classes", "title": "Classes", "producerNotes": "model/*.py, steps/base.py, layouts/catalog.py" },
+    { "id": "wrapping", "title": "Wrapping", "producerNotes": "composition of dataclasses" },
+    { "id": "order", "title": "Execution order", "producerNotes": "pipelines/run.py parse_rows (deletes first) + execute (phase -> row -> step)" },
+    { "id": "seq-create", "title": "Sequence: Add row", "producerNotes": "steps/routing.py, steps/components.py, steps/production_version.py" },
+    { "id": "seq-delete", "title": "Sequence: Delete row", "producerNotes": "steps/routing.py InactivateRouting, steps/production_version.py DeleteProductionVersion" },
+    { "id": "objects", "title": "Object snapshots", "producerNotes": "RowState after parse / plan / run for both rows" }
+  ]
+}
+</script>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: Segoe UI, Arial, sans-serif; margin: 0 auto; padding: clamp(16px, 4vw, 32px);
+         max-width: 1150px; width: 100%; box-sizing: border-box;
+         color: light-dark(#1f2937, #e5e7eb); background: light-dark(#ffffff, #111827); line-height: 1.45; }
+  h1 { font-size: 23px; margin-bottom: 2px; }
+  h2 { font-size: 18px; margin-top: 40px; border-bottom: 1px solid light-dark(#ddd, #374151); padding-bottom: 4px; }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
+  p.sub, .note { opacity: .75; font-size: 13px; }
+  code { font-family: Consolas, monospace; font-size: 12.5px; }
+  .table-wrap { overflow-x: auto; margin: 10px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { border: 1px solid light-dark(#d1d5db, #374151); padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: light-dark(#f3f4f6, #1f2937); }
+
+  /* colours per layer */
+  .pipe   { --c: #4a7fd4; --bg: light-dark(#e3efff, #16294a); }
+  .model  { --c: #d4a72c; --bg: light-dark(#fff6dc, #3a3015); }
+  .steps  { --c: #3a9a55; --bg: light-dark(#e6f6ea, #15321f); }
+  .snow   { --c: #2a9bb8; --bg: light-dark(#e2f6fb, #123440); }
+  .sap    { --c: #cf5a4a; --bg: light-dark(#fde8e6, #3d1a16); }
+  .layout { --c: #8a5cc7; --bg: light-dark(#f1e9fb, #2a1d3d); }
+  .excel  { --c: #1d7044; --bg: light-dark(#e4f3ea, #12301f); }
+  .legend span { display: inline-block; margin: 3px 8px 3px 0; padding: 2px 9px; border-radius: 4px;
+                 border: 1px solid var(--c); background: var(--bg); font-size: 12px; }
+
+  /* pipeline */
+  .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+  .flow .box { flex: 1 1 150px; }
+  .arrow { align-self: center; opacity: .6; font-size: 20px; }
+  .box { border: 1px solid var(--c); background: var(--bg); border-radius: 6px; padding: 7px 9px; font-size: 12.5px; }
+  .box b { display: block; font-family: Consolas, monospace; font-size: 13px; margin-bottom: 3px; }
+  .box small { display: block; opacity: .8; }
+
+  /* class cards */
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+  .cls { border: 1.5px solid var(--c); border-radius: 6px; overflow: hidden; font-size: 12px; }
+  .cls .name { background: var(--c); color: #fff; padding: 5px 9px; font-family: Consolas, monospace; font-weight: 600; }
+  .cls .name i { font-weight: 400; opacity: .85; font-style: normal; font-size: 11px; }
+  .cls .sec { padding: 5px 9px; background: var(--bg); border-top: 1px solid var(--c); font-family: Consolas, monospace; }
+  .cls .sec div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cls .sec .k { opacity: .65; }
+
+  /* wrapping */
+  .wrap { border: 1.5px solid var(--c); background: var(--bg); border-radius: 7px; padding: 6px 9px 9px; margin: 6px 0; font-size: 12.5px; }
+  .wrap > .t { font-family: Consolas, monospace; font-weight: 600; margin-bottom: 4px; }
+  .wrap > .t span { font-weight: 400; opacity: .75; }
+  .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+
+  /* order grid */
+  .order td.cell { text-align: center; font-family: Consolas, monospace; }
+  .num { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #4a7fd4; color: #fff; font-size: 11px; margin-right: 4px; }
+
+  /* sequence (swimlanes) */
+  .seq th { text-align: center; font-size: 12px; }
+  .seq td { font-size: 12px; }
+  .seq td.on { background: var(--bg); border-left: 3px solid var(--c); font-family: Consolas, monospace; }
+  .seq td.ph { background: light-dark(#eef2f7, #1e293b); font-weight: 600; }
+  .seq td:first-child { text-align: center; width: 28px; opacity: .7; }
+
+  /* object snapshots */
+  .snap { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  pre.obj { margin: 0; padding: 9px 11px; border-radius: 6px; font: 12px/1.5 Consolas, monospace; overflow-x: auto;
+            background: light-dark(#f9fafb, #0b1220); border: 1px solid light-dark(#d1d5db, #374151); }
+  .chg { color: light-dark(#b45309, #fbbf24); font-weight: 600; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--c); background: var(--bg); margin-left: 6px; }
+</style>
+</head>
+<body>
+
+<h1><code>routing run file.xlsx</code> - what happens, object by object</h1>
+<p class="sub">A walkthrough with a small example file. The values are illustrative; the classes, fields, functions and call order are taken from <code>src/routing/</code> on <code>main</code>.</p>
+<div class="legend">
+  <span class="excel">Excel</span><span class="pipe">pipelines</span><span class="model">model (data)</span>
+  <span class="steps">steps</span><span class="snow">Snowflake (resolve / data)</span>
+  <span class="layout">layouts</span><span class="sap">SAP (sap/screens)</span>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="example">1. The example file <code>file.xlsx</code></h2>
+<div class="table-wrap"><table>
+ <tr><th>Excel row</th><th>Action</th><th>Dept</th><th>Material</th><th>Resource</th><th>Tool</th><th>Capacity</th><th>Tool Cavity</th><th>Efficiency</th><th>Utilization</th><th>Alt Bom</th><th>group</th><th>group counter</th></tr>
+ <tr><td>2</td><td>Add</td><td>MD</td><td>5013300800</td><td>MF50-09</td><td>L501330A</td><td>1000</td><td>4</td><td>0.85</td><td>0.9</td><td>1</td><td></td><td></td></tr>
+ <tr><td>3</td><td>Delete</td><td>STP</td><td>5052760989</td><td>PM2-A</td><td>T123</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+</table></div>
+<p class="note">What Snowflake knows in this example: material 5013300800 has routing <code>M5013300/33</code>
+"MF50-08 - 5013300800 - L501330A" (status 4, MD, no YMHI step) and active alt BOM <code>[1]</code>.
+Material 5052760989 has routing <code>P5052760/2</code> "PM2-A - 5052760989 - T123" with production version <code>0003 (B1)</code>.</p>
+
+<!-- ============================================================ -->
+<h2 id="pipeline">2. One row's journey - from cells to a result cell</h2>
+<div class="flow">
+ <div class="box excel"><b>Excel row</b>cells A2:M2<small>workbook.rows()</small></div><span class="arrow">&rarr;</span>
+ <div class="box excel"><b>dict</b>{"Action": "Add", "Material": "5013300800", ...}<small>(row number, values)</small></div><span class="arrow">&rarr;</span>
+ <div class="box model"><b>Request</b>frozen, typed<small>request_from_row()</small></div><span class="arrow">&rarr;</span>
+ <div class="box model"><b>RowState</b>request + empty plan<small>parse_rows()</small></div><span class="arrow">&rarr;</span>
+ <div class="box steps"><b>RowState.plan</b>filled by step.plan()<small>plan_rows() - Snowflake only</small></div><span class="arrow">&rarr;</span>
+ <div class="box sap"><b>StepResult</b>Done / Skipped / Failed<small>safe_run() -&gt; step.run()</small></div><span class="arrow">&rarr;</span>
+ <div class="box excel"><b>RESULT_ cell</b>"Done: M5013300/35 ..."<small>StepResult.cell() -&gt; write_result()</small></div>
+</div>
+<p class="note">Bad input stops at the <code>Request</code> box: <code>InputError</code> becomes an <code>InvalidRow</code>, written to <code>RESULT_INPUT</code>, and the row never reaches SAP.</p>
+
+<!-- ============================================================ -->
+<h2 id="classes">3. The classes</h2>
+<p class="note">Top: name. Middle: fields. Bottom: methods. Every model class is a frozen <code>@dataclass</code> except <code>RowState</code> / <code>Plan</code>, which are filled during the run.</p>
+
+<h3>What the user asks - <code>model/requests.py</code></h3>
+<div class="grid">
+ <div class="cls model"><div class="name">Request <i>frozen</i></div>
+  <div class="sec"><div>excel_row: int</div><div>action: Action</div><div>dept: Dept</div><div>material: str</div><div>resource: str</div><div>tool: str</div><div>key: RoutingKey | None</div><div>copy_from: RoutingKey | None</div><div>params: CreateParams | DeleteParams | AssignParams</div></div></div>
+ <div class="cls model"><div class="name">CreateParams <i>frozen</i></div>
+  <div class="sec"><div>capacity: float</div><div>tool_cavity: int | None</div><div>efficiency, utilization</div><div>sorting: str</div><div>sorting_capacity</div><div>alt_bom: AltBomChoice</div><div>assign_components: bool</div></div>
+  <div class="sec"><div>capacity_x_cavity (property)</div></div></div>
+ <div class="cls model"><div class="name">AltBomChoice <i>frozen</i></div>
+  <div class="sec"><div>all: bool</div><div>number: int | None</div></div>
+  <div class="sec"><div>parse("ALL BOM" | "2" | "B2")</div></div></div>
+ <div class="cls model"><div class="name">DeleteParams / AssignParams</div>
+  <div class="sec"><div class="k"># Delete: no extra fields</div><div>Assign: sorting, alt_bom</div></div></div>
+</div>
+
+<h3>What exists in SAP - <code>model/entities.py</code></h3>
+<div class="grid">
+ <div class="cls model"><div class="name">RoutingKey <i>frozen</i></div>
+  <div class="sec"><div>material: str</div><div>group: str</div><div>counter: str</div></div>
+  <div class="sec"><div>__str__ -&gt; "M5013300/35"</div></div></div>
+ <div class="cls model"><div class="name">Routing <i>frozen</i></div>
+  <div class="sec"><div>key: RoutingKey</div><div>description: str</div><div>status: str</div><div>deleted: bool</div><div>operations: tuple[Operation]</div></div>
+  <div class="sec"><div>matches(resource, *texts)</div><div>operation(role)</div><div>can_be_copied_for(resource)</div><div>is_trial, has_sorting</div></div></div>
+ <div class="cls model"><div class="name">Operation <i>frozen</i></div>
+  <div class="sec"><div>number: "0020"</div><div>control_key: "PP94"</div><div>work_center</div><div>base_quantity</div></div>
+  <div class="sec"><div>is_sorting (YMHI...)</div></div></div>
+ <div class="cls model"><div class="name">MaterialRoutings <i>frozen</i></div>
+  <div class="sec"><div>material: str</div><div>routings: tuple[Routing]</div></div>
+  <div class="sec"><div>get(key)</div><div>matching(resource, *texts)</div><div>copy_source(fits, ...)</div><div>group_size(group)</div></div></div>
+ <div class="cls model"><div class="name">ProductionVersion <i>frozen</i></div>
+  <div class="sec"><div>material, version: "0003"</div><div>routing: RoutingKey</div><div>alt_bom: int</div><div>text, locked</div></div>
+  <div class="sec"><div>text_for(routing, alt_bom)</div><div>describe() -&gt; "0003 (B1)"</div></div></div>
+ <div class="cls model"><div class="name">MaterialVersions <i>frozen</i></div>
+  <div class="sec"><div>material: str</div><div>versions: tuple[ProductionVersion]</div></div>
+  <div class="sec"><div>on(key)</div><div>has(key, alt_bom)</div><div>missing(key, alt_boms)</div></div></div>
+</div>
+
+<h3>What flows through the run - <code>model/row_state.py</code>, <code>model/result.py</code></h3>
+<div class="grid">
+ <div class="cls model"><div class="name">RowState <i>mutable</i></div>
+  <div class="sec"><div>request: Request</div><div>plan: Plan</div><div>key: RoutingKey | None</div><div>results: dict[str, StepResult]</div></div>
+  <div class="sec"><div>done(step_name)</div><div>has_failed()</div></div></div>
+ <div class="cls model"><div class="name">Plan <i>mutable</i></div>
+  <div class="sec"><div>steps: list[str]</div><div>layout: str</div><div>copy_from: Routing</div><div>target: Routing</div><div>alt_boms, component_alt_boms</div><div>existing_versions</div><div>warnings: list[str]</div><div>skip: {step: reason}</div><div>errors: {step: message}</div></div></div>
+ <div class="cls model"><div class="name">StepResult <i>frozen</i></div>
+  <div class="sec"><div>status: Status</div><div>message: str</div></div>
+  <div class="sec"><div>done() / skipped() / failed()</div><div>cell() -&gt; "Done: ..."</div><div>from_cell(text)</div></div></div>
+ <div class="cls model"><div class="name">Enums - <code>enums.py</code></div>
+  <div class="sec"><div>Action: Add / Delete / Assign Components</div><div>Dept: MD / AS / PLT / STP</div><div>OperationRole: production / tool / sorting / final</div><div>Status: Done / Skipped / Failed</div><div>PHASES = routing, components, pv, opc</div></div></div>
+</div>
+
+<h3>The workers - <code>steps/</code>, <code>layouts/</code></h3>
+<div class="grid">
+ <div class="cls steps"><div class="name">Step <i>base class</i></div>
+  <div class="sec"><div>name: str</div><div>phase: str</div></div>
+  <div class="sec"><div>applies(row) -&gt; bool</div><div>plan(row, ctx)   # Snowflake only</div><div>run(row, ctx) -&gt; StepResult</div></div></div>
+ <div class="cls steps"><div class="name">Subclasses of Step</div>
+  <div class="sec"><div>CreateRouting       routing</div><div>InactivateRouting   routing</div><div>AllocateComponents  components</div><div>CreateProductionVersion pv</div><div>DeleteProductionVersion pv</div></div></div>
+ <div class="cls steps"><div class="name">Context <i>one per run</i></div>
+  <div class="sec"><div>plant, dry_run, slow</div><div>_sf  (Snowflake, lazy)</div><div>_sap (SapSession, lazy)</div><div>_routings, _versions, _alt_boms, _status (caches)</div></div>
+  <div class="sec"><div>sf, sap (properties)</div><div>routings(m), versions(m), alt_boms(m)</div><div>material_status(m)</div></div></div>
+ <div class="cls layout"><div class="name">OperationLayout <i>frozen</i></div>
+  <div class="sec"><div>id: "MD"</div><div>description: ("resource","material","tool")</div><div>slots: tuple[OperationSlot]</div><div>allocate_components: bool</div></div>
+  <div class="sec"><div>slot(role)</div></div></div>
+ <div class="cls layout"><div class="name">OperationSlot -&gt; OperationValue</div>
+  <div class="sec"><div>role, row, work_center</div><div>base_qty (formula name)</div><div>details ((field, formula), ...)</div></div>
+  <div class="sec"><div class="k"># operation_values(layout, request)</div><div class="k"># turns formula names into numbers</div></div></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="wrapping">4. Wrapping - which object lives inside which</h2>
+<div class="row2">
+ <div>
+  <div class="wrap model"><div class="t">RowState <span>(row 2)</span></div>
+   <div class="wrap model"><div class="t">request: Request</div>
+    action=Add, dept=MD, material=5013300800, resource=MF50-09, tool=L501330A
+    <div class="wrap model"><div class="t">params: CreateParams</div>
+     capacity=1000, tool_cavity=4, efficiency=0.85, utilization=0.9
+     <div class="wrap model"><div class="t">alt_bom: AltBomChoice</div>all=False, number=1</div>
+    </div>
+   </div>
+   <div class="wrap model"><div class="t">plan: Plan</div>
+    layout="MD", steps=[...]
+    <div class="wrap model"><div class="t">copy_from: Routing</div>M5013300/33 ...</div>
+    <div class="wrap model"><div class="t">target: Routing <span>(set by CreateRouting.run)</span></div>M5013300/35 ...</div>
+   </div>
+   <div class="wrap model"><div class="t">key: RoutingKey</div>5013300800 / M5013300 / 35</div>
+   <div class="wrap model"><div class="t">results: {name: StepResult}</div>CreateRouting, AllocateComponents, CreateProductionVersion</div>
+  </div>
+ </div>
+ <div>
+  <div class="wrap steps"><div class="t">Context <span>(shared by all rows)</span></div>
+   <div class="wrap snow"><div class="t">_sf: Snowflake connection</div>opened on first <code>ctx.sf</code></div>
+   <div class="wrap sap"><div class="t">_sap: SapSession</div>opened on first <code>ctx.sap</code>; never in --dry-run</div>
+   <div class="wrap model"><div class="t">_routings: {material: MaterialRoutings}</div>
+    <div class="wrap model"><div class="t">MaterialRoutings("5013300800")</div>
+     <div class="wrap model"><div class="t">Routing M5013300/33</div>
+      <div class="wrap model"><div class="t">key: RoutingKey</div></div>
+      <div class="wrap model"><div class="t">operations: (Operation 0005, 0010, 0020, PP94 ...)</div></div>
+     </div>
+    </div>
+   </div>
+   <div class="wrap model"><div class="t">_versions: {material: MaterialVersions}</div>
+    <div class="wrap model"><div class="t">ProductionVersion 0003 (B1) on P5052760/2</div></div>
+   </div>
+  </div>
+ </div>
+</div>
+<p class="note"><b>Why wrap like this:</b> the <code>Request</code> never changes (what the user asked), entities never change (what SAP had),
+and only <code>Plan</code>, <code>key</code> and <code>results</code> grow during the run. A step reads the frozen parts and writes to the mutable ones.</p>
+
+<!-- ============================================================ -->
+<h2 id="order">5. Execution order - phase by phase, deletes first</h2>
+<p class="note"><code>parse_rows</code> sorts Delete rows first. <code>execute</code> then loops: for each phase -&gt; for each row -&gt; for each step of that phase. The numbers show the order.</p>
+<div class="table-wrap"><table class="order">
+ <tr><th>Phase</th><th>Row 3 - Delete (sorted first)</th><th>Row 2 - Add</th><th>SAP transaction</th></tr>
+ <tr><td>plan (all rows)</td><td class="cell"><span class="num">1</span>InactivateRouting.plan<br><span class="num">2</span>DeleteProductionVersion.plan</td><td class="cell"><span class="num">3</span>CreateRouting.plan<br><span class="num">4</span>AllocateComponents.plan<br><span class="num">5</span>CreateProductionVersion.plan</td><td>none (Snowflake) - then the Plan sheet</td></tr>
+ <tr><td>routing</td><td class="cell"><span class="num">6</span>InactivateRouting.run</td><td class="cell"><span class="num">7</span>CreateRouting.run</td><td>CA02 / CA01</td></tr>
+ <tr><td>components</td><td class="cell">-</td><td class="cell"><span class="num">8</span>AllocateComponents.run</td><td>CA02</td></tr>
+ <tr><td>pv</td><td class="cell"><span class="num">9</span>DeleteProductionVersion.run</td><td class="cell"><span class="num">10</span>CreateProductionVersion.run</td><td>MM02</td></tr>
+</table></div>
+<p class="note">The file is saved after each row in each phase. If step 6 fails, step 9 is "Not run" for that row (<code>earlier_failed</code>); row 2 continues normally.</p>
+
+<!-- ============================================================ -->
+<h2 id="seq-create">6. Sequence - row 2 (Add, MD)</h2>
+<p class="note">Read top to bottom. A coloured cell = that component is doing the work in that step.</p>
+<div class="table-wrap"><table class="seq">
+ <tr><th>#</th><th>run.py</th><th>Step</th><th>Context / resolve / data</th><th>layouts</th><th>model rules</th><th>sap/screens</th><th>workbook</th></tr>
+ <tr><td></td><td class="ph" colspan="7">Read + parse</td></tr>
+ <tr><td>a</td><td class="on pipe">run(path)</td><td></td><td></td><td></td><td></td><td></td><td class="on excel">rows(), previous_results()</td></tr>
+ <tr><td>b</td><td class="on pipe">parse_rows</td><td></td><td></td><td></td><td class="on model">request_from_row -&gt; Request</td><td></td><td></td></tr>
+ <tr><td></td><td class="ph" colspan="7">Plan (Snowflake only)</td></tr>
+ <tr><td>c</td><td class="on pipe">plan_rows</td><td></td><td class="on snow">load_routings([all]) -&gt; routing_operations SQL -&gt; MaterialRoutings</td><td></td><td></td><td></td><td></td></tr>
+ <tr><td>d</td><td></td><td></td><td class="on snow">load_material_status -&gt; "" (ok)</td><td></td><td></td><td></td><td></td></tr>
+ <tr><td>e</td><td class="on pipe">steps_for(row)</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+ <tr><td>f</td><td></td><td class="on steps">CreateRouting.plan</td><td class="on snow">ctx.routings("5013300800")</td><td></td><td class="on model">matching(MF50-09, L501330A) -&gt; none</td><td></td><td></td></tr>
+ <tr><td>g</td><td></td><td class="on steps"></td><td></td><td class="on layout">layout_for -&gt; MD; missing_inputs -&gt; []</td><td></td><td></td><td></td></tr>
+ <tr><td>h</td><td></td><td class="on steps"></td><td></td><td class="on layout">check_copy_source (fits)</td><td class="on model">copy_source -&gt; M5013300/33</td><td></td><td></td></tr>
+ <tr><td>i</td><td></td><td class="on steps">AllocateComponents.plan</td><td class="on snow">ctx.alt_boms -&gt; [1]</td><td></td><td></td><td></td><td></td></tr>
+ <tr><td>j</td><td></td><td class="on steps">CreateProductionVersion.plan</td><td class="on snow">ctx.alt_boms -&gt; [1]</td><td></td><td class="on model">routing_created_this_run -&gt; True</td><td></td><td></td></tr>
+ <tr><td>k</td><td class="on pipe">write_plan</td><td></td><td></td><td></td><td></td><td></td><td class="on excel">Plan sheet</td></tr>
+ <tr><td></td><td class="ph" colspan="7">Phase routing</td></tr>
+ <tr><td>l</td><td class="on pipe">safe_run</td><td class="on steps">CreateRouting.run</td><td class="on sap">ctx.sap (connect)</td><td></td><td></td><td class="on sap">ca01.start, choose_target_group, choose_copy_source, choose_alt_bom(1)</td><td></td></tr>
+ <tr><td>m</td><td></td><td class="on steps"></td><td></td><td class="on layout">description -&gt; "MF50-09 - 5013300800 - L501330A"</td><td></td><td class="on sap">ca01.fill_header -&gt; M5013300 / 35</td><td></td></tr>
+ <tr><td>n</td><td></td><td class="on steps"></td><td></td><td class="on layout">operation_values -&gt; rows 2, 3, 4</td><td></td><td class="on sap">operations.set_work_center / set_base_quantity / set_details</td><td></td></tr>
+ <tr><td>o</td><td></td><td class="on steps">row.key, plan.target set</td><td></td><td></td><td class="on model">RoutingKey, Routing (in memory)</td><td class="on sap">ca02.save</td><td class="on excel">RESULT_ROUTING, save</td></tr>
+ <tr><td></td><td class="ph" colspan="7">Phase components</td></tr>
+ <tr><td>p</td><td class="on pipe">safe_run</td><td class="on steps">AllocateComponents.run</td><td></td><td></td><td class="on model">target_routing(row) -&gt; plan.target</td><td class="on sap">ca02.open_routing, components.open_allocation(1), assign 0030 then 0020, ca02.save</td><td class="on excel">RESULT_COMPALLOC, save</td></tr>
+ <tr><td></td><td class="ph" colspan="7">Phase pv</td></tr>
+ <tr><td>q</td><td class="on pipe">safe_run</td><td class="on steps">CreateProductionVersion.run</td><td></td><td></td><td class="on model">text_for -&gt; "MF50-09 - 5013300800 - L501330A B1"; next_version_number</td><td class="on sap">mm02.open_versions, read_versions, add_version, close_and_save</td><td class="on excel">RESULT_MM02, save</td></tr>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="seq-delete">7. Sequence - row 3 (Delete, STP)</h2>
+<div class="table-wrap"><table class="seq">
+ <tr><th>#</th><th>run.py</th><th>Step</th><th>Context / resolve / data</th><th>layouts</th><th>model rules</th><th>sap/screens</th><th>workbook</th></tr>
+ <tr><td></td><td class="ph" colspan="7">Plan (Snowflake only)</td></tr>
+ <tr><td>a</td><td></td><td class="on steps">InactivateRouting.plan</td><td class="on snow">ctx.routings("5052760989")</td><td></td><td class="on model">single_routing -&gt; matching(PM2-A, T123) -&gt; P5052760/2</td><td></td><td></td></tr>
+ <tr><td>b</td><td></td><td class="on steps">row.key = P5052760/2</td><td></td><td></td><td class="on model">target.deleted? no -&gt; run it</td><td></td><td></td></tr>
+ <tr><td>c</td><td></td><td class="on steps">DeleteProductionVersion.plan</td><td class="on snow">ctx.versions -&gt; load_versions SQL -&gt; MaterialVersions</td><td></td><td class="on model">versions.on(row.key) -&gt; [0003 (B1)]</td><td></td><td></td></tr>
+ <tr><td></td><td class="ph" colspan="7">Phase routing</td></tr>
+ <tr><td>d</td><td class="on pipe">safe_run</td><td class="on steps">InactivateRouting.run</td><td></td><td></td><td class="on model">group_size(P5052760)</td><td class="on sap">ca02.open_routing, open_header_details, set_inactive, save</td><td class="on excel">RESULT_ROUTING, save</td></tr>
+ <tr><td></td><td class="ph" colspan="7">Phase pv</td></tr>
+ <tr><td>e</td><td class="on pipe">earlier_failed? no -&gt; safe_run</td><td class="on steps">DeleteProductionVersion.run</td><td></td><td></td><td></td><td class="on sap">mm02.open_versions, read_versions, delete_version(0003), close_and_save</td><td class="on excel">RESULT_MM02, save</td></tr>
+</table></div>
+<p class="note">No layouts on a Delete row: nothing is typed into the operation overview. No components phase either: the Delete recipe has no <code>AllocateComponents</code>.</p>
+
+<!-- ============================================================ -->
+<h2 id="objects">8. Object snapshots - <code>RowState</code> as it grows</h2>
+<p class="note">Highlighted = what changed in that stage.</p>
+
+<h3>Row 2 - Add <span class="tag steps">CreateRouting &rarr; AllocateComponents &rarr; CreateProductionVersion</span></h3>
+<div class="snap">
+<pre class="obj"><b>after parse</b>
+RowState(
+  request=Request(
+    excel_row=2, action=Add, dept=MD,
+    material="5013300800",
+    resource="MF50-09", tool="L501330A",
+    key=None, copy_from=None,
+    params=CreateParams(capacity=1000,
+      tool_cavity=4, efficiency=0.85,
+      utilization=0.9, sorting="",
+      alt_bom=AltBomChoice(number=1))),
+  plan=Plan(),        # empty
+  key=None,
+  results={})</pre>
+<pre class="obj"><b>after plan</b>
+RowState(
+  request=...,        # unchanged
+  plan=Plan(
+    <span class="chg">steps=["CreateRouting",
+           "AllocateComponents",
+           "CreateProductionVersion"],
+    layout="MD",
+    copy_from=Routing(M5013300/33,
+      "MF50-08 - 5013300800 - L501330A"),
+    component_alt_boms=[1],
+    alt_boms=[1],</span>
+    skip={}, warnings=[...]),
+  key=None,           # not known yet
+  results={})</pre>
+<pre class="obj"><b>after run</b>
+RowState(
+  request=..., plan=Plan(...,
+    <span class="chg">target=Routing(M5013300/35,
+      "MF50-09 - 5013300800 - L501330A",
+      "4")</span>),
+  <span class="chg">key=RoutingKey("5013300800",
+                 "M5013300", "35"),
+  results={
+    "CreateRouting": Done(
+      "M5013300/35 copied from M5013300/33"),
+    "AllocateComponents": Done("B1 ..."),
+    "CreateProductionVersion": Done(
+      "0004 (B1)")}</span>)
+
+-&gt; RESULT_ROUTING, RESULT_COMPALLOC, RESULT_MM02</pre>
+</div>
+
+<h3>Row 3 - Delete <span class="tag steps">InactivateRouting &rarr; DeleteProductionVersion</span></h3>
+<div class="snap">
+<pre class="obj"><b>after parse</b>
+RowState(
+  request=Request(
+    excel_row=3, action=Delete, dept=STP,
+    material="5052760989",
+    resource="PM2-A", tool="T123",
+    key=None,
+    params=DeleteParams()),
+  plan=Plan(), key=None, results={})</pre>
+<pre class="obj"><b>after plan</b>
+RowState(
+  request=...,
+  plan=Plan(
+    <span class="chg">steps=["InactivateRouting",
+           "DeleteProductionVersion"],
+    target=Routing(P5052760/2, ...),
+    existing_versions=[
+      ProductionVersion("0003", B1)]</span>),
+  <span class="chg">key=RoutingKey("5052760989",
+                 "P5052760", "2")</span>,   # from Snowflake
+  results={})</pre>
+<pre class="obj"><b>after run</b>
+RowState(
+  request=..., plan=..., key=...,
+  <span class="chg">results={
+    "InactivateRouting": Done(
+      "P5052760/2 inactive"),
+    "DeleteProductionVersion": Done(
+      "deleted 0003 (B1)")}</span>)
+
+-&gt; RESULT_ROUTING, RESULT_MM02</pre>
+</div>
+<p class="note"><b>Key difference:</b> a Delete row gets its <code>key</code> during <b>planning</b> (the routing already exists in Snowflake).
+An Add row gets its <code>key</code> only during <b>run</b>, read from the CA01 screen. That is why later Add steps use <code>target_routing(row)</code>
+and <code>routing_created_this_run(row)</code>.</p>
+
+</body>
+</html>
