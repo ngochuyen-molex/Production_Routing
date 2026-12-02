@@ -369,6 +369,30 @@ def build_generation_audit(generated_df):
     return audit_df.sort_values(by=["TargetWorkflowName", "_BlockOrder"])[audit_columns]
 
 
+def build_duplicate_warnings(prepared_df, steps_df, input_key, steps_key, role):
+    # OpCenter has several records with the same workflow name; the query kept only one of them
+    if steps_df.empty:
+        return pd.DataFrame(columns=LOG_COLUMNS)
+
+    duplicate_df = steps_df[pd.to_numeric(steps_df["DuplicateCount"], errors="coerce") > 1]
+    duplicate_df = duplicate_df.drop_duplicates(subset=["WorkflowName"])
+    if duplicate_df.empty:
+        return pd.DataFrame(columns=LOG_COLUMNS)
+
+    warning_df = prepared_df.merge(
+        duplicate_df[list(dict.fromkeys([steps_key, "WorkflowName", "DuplicateCount", "ERPRouteName"]))].drop_duplicates(subset=[steps_key]),
+        left_on=input_key,
+        right_on=steps_key,
+        how="inner",
+        suffixes=("", "_steps")
+    )
+    warning_df["Reason"] = warning_df.apply(
+        lambda row: f"{role} {row['WorkflowName']}: {int(row['DuplicateCount'])} OpCenter records, used ERP route {row['ERPRouteName']}",
+        axis=1
+    )
+    return warning_df.reindex(columns=LOG_COLUMNS)
+
+
 def build_issues(issue_frames):
     issue_columns = LOG_COLUMNS[:-1] + ["Result", "Reason"]
     frames = []
@@ -442,12 +466,17 @@ def main(input_file, output_file):
 
     missing_source_df = source_not_found_reason(missing_source_df, candidate_df)
 
+    duplicate_target_df = build_duplicate_warnings(prepared_df, existing_df, "TargetWorkflowName", "WorkflowName", "Target")
+    duplicate_source_df = build_duplicate_warnings(prepared_df, source_df, "Material", "Material", "Source")
+
     issues_df = build_issues([
         (missing_source_df, "Skipped", ""),
         (no_revision_df, "Skipped", ""),
         (conflict_df, "Skipped", "Same target workflow with different Resource/Tool/Description in input"),
         (blank_key_df, "Skipped", "Blank Material or group counter"),
-        (target_not_in_sap_df, "Generated with warning", "")
+        (target_not_in_sap_df, "Generated with warning", ""),
+        (duplicate_target_df, "Generated with warning", ""),
+        (duplicate_source_df, "Generated with warning", "")
     ])
 
     upload_df = build_upload_output(generated_df)
@@ -460,6 +489,7 @@ def main(input_file, output_file):
     print(f"Missing source workflows: {len(missing_source_df)}.")
     print(f"No free revision: {len(no_revision_df)}.")
     print(f"Target counters not in SAP (warning): {len(target_not_in_sap_df)}.")
+    print(f"Duplicate OpCenter workflow records (warning): {len(duplicate_target_df) + len(duplicate_source_df)}.")
     print(f"Conflicting target inputs skipped: {len(conflict_df)}.")
     print(f"Blank Material/group counter rows skipped: {len(blank_key_df)}.")
 

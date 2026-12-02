@@ -7,55 +7,82 @@ STEP_COLUMNS = [
     "MaterialKey", "WorkflowName", "WorkflowRevision", "ERPRouteRevision", "Status",
     "WorkflowDescription", "StepName", "Xlocation", "Ylocation", "RouteStepId",
     "RouteStepName", "Sequence", "ERPRouteName", "ToSpec", "IsLastStep",
+    "WorkflowId", "DuplicateCount",
 ]
 
 
 def fetch_workflow_steps(workflow_names):
-    """Steps of the current revision of each workflow, in sequence order (one row per step)."""
+    """Steps of the current revision of each workflow, in sequence order (one row per step).
+
+    OpCenter can hold several WorkflowBase records with the same name. Only one is kept per name:
+    the one whose ERP route name equals the workflow name, then the newest WorkflowId.
+    DuplicateCount = number of records found for the name (> 1 means duplicates).
+    """
     if not workflow_names:
         return pd.DataFrame(columns=STEP_COLUMNS)
 
     placeholders = ",".join(["?"] * len(workflow_names))
     query = f"""
+WITH wf_pick AS (
+    SELECT
+        wfb.WorkflowName,
+        wf.WorkflowId,
+        wf.WorkflowRevision,
+        wf.Description,
+        erp.ERPRouteRevision,
+        erp.Status,
+        erb.ERPRouteName,
+        COUNT(*) OVER (PARTITION BY wfb.WorkflowName) AS DuplicateCount,
+        ROW_NUMBER() OVER (
+            PARTITION BY wfb.WorkflowName
+            ORDER BY
+                CASE WHEN erb.ERPRouteName = wfb.WorkflowName THEN 0 ELSE 1 END,
+                wf.WorkflowId DESC
+        ) AS rn
+    FROM [STDS].[EXCRSCh].Workflow wf
+    INNER JOIN [STDS].[EXCRSCh].WorkflowBase wfb WITH (NOLOCK)
+        ON wf.WorkflowId = wfb.RevOfRcdId
+    LEFT JOIN [STDS].[EXCRSCh].ERPRoute erp WITH (NOLOCK)
+        ON erp.ERPRouteId = CASE
+            WHEN wf.ERPRouteId = '0000000000000000' THEN (
+                SELECT eb.RevOfRcdId
+                FROM [STDS].[EXCRSCh].ERPRouteBase eb
+                WHERE eb.ERPRouteBaseId = wf.ERPRouteBaseId
+            )
+            ELSE wf.ERPRouteId
+        END
+    LEFT JOIN [STDS].[EXCRSCh].ERPRouteBase erb WITH (NOLOCK)
+        ON erb.ERPRouteBaseId = erp.ERPRouteBaseId
+    WHERE wfb.WorkflowName IN ({placeholders})
+)
 SELECT
-    LEFT(wfb.WorkflowName, CHARINDEX('-', wfb.WorkflowName + '-') - 1) AS MaterialKey,
-    wfb.WorkflowName,
-    wf.WorkflowRevision,
-    erp.ERPRouteRevision,
-    erp.Status,
-    wf.Description AS WorkflowDescription,
+    LEFT(p.WorkflowName, CHARINDEX('-', p.WorkflowName + '-') - 1) AS MaterialKey,
+    p.WorkflowName,
+    p.WorkflowRevision,
+    p.ERPRouteRevision,
+    p.Status,
+    p.Description AS WorkflowDescription,
     ws.WorkflowStepName AS StepName,
     ws.Xlocation,
     ws.Ylocation,
     ws.RouteStepId,
     rs.Name AS RouteStepName,
     ws.Sequence,
-    erb.ERPRouteName,
+    p.ERPRouteName,
     LEAD(ws.WorkflowStepName) OVER (
-        PARTITION BY wfb.WorkflowName
+        PARTITION BY p.WorkflowId
         ORDER BY ws.Sequence
     ) AS ToSpec,
-    ws.IsLastStep
-FROM [STDS].[EXCRSCh].Workflow wf
-INNER JOIN [STDS].[EXCRSCh].WorkflowBase wfb WITH (NOLOCK)
-    ON wf.WorkflowId = wfb.RevOfRcdId
+    ws.IsLastStep,
+    p.WorkflowId,
+    p.DuplicateCount
+FROM wf_pick p
 LEFT JOIN [STDS].[EXCRSCh].WorkflowStep ws WITH (NOLOCK)
-    ON ws.WorkflowId = wf.WorkflowId
+    ON ws.WorkflowId = p.WorkflowId
 LEFT JOIN [STDS].[EXCRSCh].RouteStep rs WITH (NOLOCK)
     ON rs.RouteStepId = ws.RouteStepId
-LEFT JOIN [STDS].[EXCRSCh].ERPRoute erp WITH (NOLOCK)
-    ON erp.ERPRouteId = CASE
-        WHEN wf.ERPRouteId = '0000000000000000' THEN (
-            SELECT eb.RevOfRcdId
-            FROM [STDS].[EXCRSCh].ERPRouteBase eb
-            WHERE eb.ERPRouteBaseId = wf.ERPRouteBaseId
-        )
-        ELSE wf.ERPRouteId
-    END
-LEFT JOIN [STDS].[EXCRSCh].ERPRouteBase erb WITH (NOLOCK)
-    ON erb.ERPRouteBaseId = erp.ERPRouteBaseId
-WHERE wfb.WorkflowName IN ({placeholders})
-ORDER BY wfb.WorkflowName, ws.Sequence;
+WHERE p.rn = 1
+ORDER BY p.WorkflowName, ws.Sequence;
     """
 
     with mssql_conn() as conn:
