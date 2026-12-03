@@ -1,7 +1,9 @@
 """Command line entry point.
 
     routing run FILE [--dry-run] [--phase routing] [--only create] [--rows 5-12] [--slow]
+    routing import-change FORM [--sheet 20261126] [--dept MD] [-o OUT]
     routing run-change FILE [--dry-run] [--rows 5-12] [--slow]
+    routing change-template OUT
     routing check routing-condition FILE [-o OUT]
     routing opc add-tpm [-i FILE] [-o OUT]
     routing list
@@ -95,12 +97,21 @@ def build_parser():
     run.add_argument("--slow", action="store_true", help="wait after every SAP action (watch / debug)")
     run.add_argument("--sheet", help="request sheet (default: first sheet)")
 
+    imp = sub.add_parser("import-change", help="change request form (Before / After) -> change template")
+    imp.add_argument("file", nargs="?")
+    imp.add_argument("--sheet", help="form sheet (default: the only sheet with request rows)")
+    imp.add_argument("--dept", help="Dept for every row (MD / AS / PLT / STP); else fill it in the file")
+    imp.add_argument("-o", "--output", help="default: '<form> - change.xlsx' next to the form")
+
     change = sub.add_parser("run-change", help="plan + run a change template in SAP (CA02), add OpCenter cycle times")
     change.add_argument("file", nargs="?")
     change.add_argument("--rows", help="only these Excel rows, e.g. 5-12 or 5,7,9")
     change.add_argument("--dry-run", action="store_true", help="plan only (Plan sheet), SAP is not touched")
     change.add_argument("--slow", action="store_true", help="wait after every SAP action (watch / debug)")
     change.add_argument("--sheet", help="change sheet (default: first sheet)")
+
+    template = sub.add_parser("change-template", help="write an empty change template")
+    template.add_argument("output")
 
     check = sub.add_parser("check", help="run one Snowflake / OpCenter check")
     check.add_argument("name", choices=sorted(CHECKS))
@@ -125,16 +136,22 @@ def main(argv=None):
             run(args.file or ask_path(), phases=tuple(args.phase or PHASES),
                 only=Action.parse(args.only) if args.only else None, rows=parse_rows(args.rows),
                 dry_run=args.dry_run, slow=args.slow, sheet=args.sheet)
+        elif args.command == "import-change":
+            from routing.pipelines.change_import import import_form
+            import_form(args.file or ask_path(), output=args.output, sheet=args.sheet, dept=args.dept)
         elif args.command == "run-change":
             from routing.pipelines.change import run_change
             run_change(args.file or ask_path(), rows=parse_rows(args.rows), dry_run=args.dry_run,
                        slow=args.slow, sheet=args.sheet)
+        elif args.command == "change-template":
+            from routing.pipelines.change_import import write_template
+            print(f"Template written to: {write_template(clean_path(args.output))}")
         elif args.command == "check":
             run_check(args.name, args.file, args.output, args.sheet)
         elif args.command == "opc":
             run_opc(args.name, args.input, args.output)
         elif args.command == "list":
-            print("run\nrun-change\n"
+            print("run\nimport-change\nrun-change\nchange-template\n"
                   + "\n".join(f"check {n}" for n in sorted(CHECKS))
                   + "\n" + "\n".join(f"opc {n}" for n in sorted(OPC)))
     except Exception:
