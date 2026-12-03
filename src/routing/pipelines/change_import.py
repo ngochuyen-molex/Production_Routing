@@ -6,7 +6,8 @@
 The form (4-OE-0001-04 'Routing, Work Center, Packing update request') has two header rows: a
 'Before' / 'After' label row above 'No. | Material | Resource | Tool | Capacity | Unit | ME (%) | ...'.
 The importer writes a new flat file next to the form; the form itself is never changed.
-Packing level / SPQ, MM Ratio, Length of Break, Maintenance and Print Queue are not routing: dropped.
+Packing level / SPQ, MM Ratio, Length of Break, Maintenance, Print Queue, Expected Completion Date and
+Changed Reason are not needed for the routing: dropped.
 """
 from pathlib import Path
 
@@ -21,12 +22,11 @@ TEMPLATE_COLUMNS = [
     "Action", "Dept", "Material", "Resource", "Tool", "After Resource", "After Tool", "group", "group counter",
     "Unit", "Before Capacity", "After Capacity", "Before Tool Cavity", "After Tool Cavity",
     "Before Efficiency", "After Efficiency", "Before Utilization", "After Utilization",
-    "Sorting/ Lubricant", "Before Sorting Capacity", "After Sorting Capacity",
-    "Expected Completion Date", "Changed Reason", "Form No."]
-# form column (normalised) -> template name without the Before / After prefix
+    "Sorting/ Lubricant", "Before Sorting Capacity", "After Sorting Capacity", "Form No."]
+# form column (normalised) -> template name without the Before / After prefix; any other form column
+# (packing, print queue, MM ratio, break, maintenance, completion date, reason) is dropped
 FORM_FIELDS = {"resource": "Resource", "tool": "Tool", "capacity": "Capacity", "unit": "Unit",
                "me": "Efficiency", "mu": "Utilization", "tool cavity": "Tool Cavity"}
-FORM_TAIL = {"expected completion date": "Expected Completion Date", "changed reason": "Changed Reason"}
 
 
 # ------------------------------------------------------------------ template
@@ -97,8 +97,6 @@ def read_form(path, sheet=None, dept=None):
                 row["Material"] = clean_string(value)
             elif name == "no.":
                 row["Form No."] = value
-            elif name in FORM_TAIL:
-                row[FORM_TAIL[name]] = value
             elif name in FORM_FIELDS and col >= before_col:
                 field = FORM_FIELDS[name]
                 if field in ("Resource", "Tool"):

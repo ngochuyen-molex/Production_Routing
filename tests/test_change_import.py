@@ -31,7 +31,8 @@ def test_import_form_writes_flat_template_that_run_change_reads(tmp_path):
     assert out.name == "form - change.xlsx"
     ws = load_workbook(out).active
     header = [c.value for c in ws[1]]
-    assert header == change_import.TEMPLATE_COLUMNS and "Packing level" not in header
+    assert header == change_import.TEMPLATE_COLUMNS
+    assert not {"Packing level", "Expected Completion Date", "Changed Reason"} & set(header)
     row = dict(zip(header, [c.value for c in ws[2]]))
     assert (row["Material"], row["Resource"], row["Tool"], row["After Resource"]) == (MAT, "MF15-17", "L505276A", "MF15-17")
     assert (row["Before Capacity"], row["After Capacity"], row["Before Efficiency"], row["After Tool Cavity"]) == (837, 720, 0.975, 8)
