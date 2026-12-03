@@ -2,6 +2,7 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 from routing.core.config import EFFICIENCY_FILE
+from routing.opc.cycle_time import ideal_cycle_times
 from routing.opc.tpm_common import clean_string, validate_input_columns, fetch_existing_tool_plan_matrix, OUTPUT_COLUMNS, clean_tool
 
 # ============================================================
@@ -110,36 +111,12 @@ def build_normal_requests(input_df, existing_df):
     resource_utilization = resource.map(utilization_lookup)
     priority = pd.to_numeric(input_df["Priority"], errors="coerce")
 
-    # MLD: use the Excel efficiency, then the resource lookup, then 1.
-    mld_efficiency = input_efficiency.mask(input_efficiency.eq(0)).fillna(resource_efficiency).fillna(1)
-    mld_cycle_time = capacity * capacity_multiplier * mld_efficiency
-
-    # AS: Capacity × Excel Utilization.
-    as_utilization = input_utilization.fillna(resource_utilization).fillna(1)
-    as_cycle_time = capacity * capacity_multiplier * as_utilization
-
-    # STP/PLT:
-    # Tool exists -> Efficiency and Utilization from lookup file.
-    # Tool blank -> Efficiency and Utilization from Excel input.
-    stp_plt_input_efficiency = input_efficiency.fillna(1)
-    stp_plt_input_utilization = input_utilization.fillna(1)
-    stp_plt_lookup_efficiency = resource_efficiency.fillna(1)
-    stp_plt_lookup_utilization = resource_utilization.fillna(1)
-    stp_plt_efficiency = stp_plt_input_efficiency.where(tool == "", stp_plt_lookup_efficiency)
-    stp_plt_utilization = stp_plt_input_utilization.where(tool == "", stp_plt_lookup_utilization)
-    stp_plt_cycle_time = capacity * capacity_multiplier * stp_plt_efficiency * stp_plt_utilization
-
-    ideal_cycle_time = pd.Series(pd.NA, index=input_df.index, dtype="Float64")
-    ideal_cycle_time = ideal_cycle_time.mask(dept == "MD", mld_cycle_time)
-    ideal_cycle_time = ideal_cycle_time.mask(dept == "AS", as_cycle_time)
-    ideal_cycle_time = ideal_cycle_time.mask(dept.isin(["STP", "PLT"]), stp_plt_cycle_time)
+    # per-Dept formula: opc/cycle_time.py (shared with the routing Change output)
+    ideal_cycle_time, final_efficiency, final_utilization = ideal_cycle_times(
+        dept, tool, capacity, capacity_multiplier, input_efficiency, input_utilization,
+        resource_efficiency, resource_utilization)
     ideal_cycle_time = input_ideal_cycle_time.combine_first(ideal_cycle_time)
     capacity_source.loc[input_ideal_cycle_time.notna()] = "Ideal cycle time"
-
-    final_efficiency = pd.Series(pd.NA, index=input_df.index, dtype="Float64")
-    final_utilization = pd.Series(pd.NA, index=input_df.index, dtype="Float64")
-    final_efficiency = final_efficiency.mask(dept == "MD", mld_efficiency).mask(dept == "AS", 1).mask(dept.isin(["STP", "PLT"]), stp_plt_efficiency)
-    final_utilization = final_utilization.mask(dept == "MD", 1).mask(dept == "AS", as_utilization).mask(dept.isin(["STP", "PLT"]), stp_plt_utilization)
 
     request_df = pd.DataFrame({
         "Name": material,
