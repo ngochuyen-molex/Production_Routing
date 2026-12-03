@@ -69,7 +69,7 @@ def test_change_plan_skips_resource_change_layout_misfit_and_no_change():
     assert moved.plan.skip["ChangeRouting"].startswith("resource / tool change not supported yet")
     misfit, _ = plan(change_row(), routings=[routing("15", "MF15-17 - L505276A",
                                                      [op for op in MOLD if op[1] != "PP94"])])
-    assert misfit.plan.skip["ChangeRouting"] == "routing M0527609/15 has no final step (PP94)"
+    assert misfit.plan.skip["ChangeRouting"] == "routing M0527609/15 does not fit MD: 4 rows, expected 5"
     same, _ = plan(change_row(**{"After Capacity": 837}))
     assert same.plan.skip["ChangeRouting"] == "nothing to change (After = Before)"
     done, _ = plan(change_row(), sap_values=RoutingValues(720, 8, 0.975, 0.85, final_qty=5760))
@@ -81,7 +81,7 @@ def test_change_plan_skips_resource_change_layout_misfit_and_no_change():
 def test_change_layout_sorting_shape_comes_from_the_routing():
     lube = routing("15", "MF15-17 - L505276A - YMHI-1",
                    [("0005", "PP07", "TMC"), ("0010", "PPQM", "XQA"), ("0020", "PP01", "MF15-17"),
-                    ("0030", "PP96", "YMHI-1"), ("0040", "PP94", "OMINS")])
+                    ("0010", "PPSB", "L505276A", "0020"), ("0030", "PP96", "YMHI-1"), ("0040", "PP94", "OMINS")])
     row, _ = plan(change_row(), routings=[lube])
     assert row.plan.layout == "MD_SORTING" and "ChangeRouting" not in row.plan.skip
     values = routing_steps.change_values(routing_steps.change_layout(row.request, lube), row.request,

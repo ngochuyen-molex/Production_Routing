@@ -165,13 +165,15 @@ class MaterialRoutings:
 
     def copy_source(self, fits, resource="", needs_sorting=False, sorting=""):
         """Best routing to copy in CA01, or None.
-        Must: can_be_copied_for(resource) (status 4, not flagged; trial routing only for a trial
-        resource) and the same sorting shape as the request - a sorting step (YMHI work center after
-        0020, from the operations, not the name) exactly when the request has a Sorting/ Lubricant;
-        otherwise the rows shift.
-        Ranked by: fits(routing) (no layout warnings), same resource, same sorting work center, newest."""
-        candidates = [r for r in self.routings if r.can_be_copied_for(resource) and r.has_sorting == needs_sorting]
-        candidates.sort(key=lambda r: (not fits(r), resource not in r.work_centers(),
+        Must: fits(routing) (its whole overview is the layout's template, layouts.check_layout_fit;
+        a misfit is never copied), can_be_copied_for(resource) (status 4, not flagged; trial routing
+        only for a trial resource) and the same sorting shape as the request - a sorting step (YMHI
+        work center after 0020, from the operations, not the name) exactly when the request has a
+        Sorting/ Lubricant; otherwise the rows shift.
+        Ranked by: same resource, same sorting work center, newest."""
+        candidates = [r for r in self.routings if r.can_be_copied_for(resource)
+                      and r.has_sorting == needs_sorting and fits(r)]
+        candidates.sort(key=lambda r: (resource not in r.work_centers(),
                                        bool(sorting) and r.sorting_work_center() != sorting,
                                        -_number(r.key.counter)))
         return candidates[0] if candidates else None

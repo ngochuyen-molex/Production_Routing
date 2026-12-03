@@ -86,19 +86,37 @@ def missing_inputs(layout, request):
     return missing
 
 
+def _describe(op):
+    return f"{op.label} {op.control_key} {op.work_center}".strip()
+
+
+def _row_problem(expected, op):
+    """'' when the overview line `op` is what the template row expects, else what differs."""
+    if op.label != expected.label or op.control_key != expected.control_key:
+        return f"expected {expected.label} {expected.control_key}, found {_describe(op)}"
+    work_center = op.work_center.upper()
+    if expected.work_centers and work_center not in expected.work_centers:
+        return f"{op.label} work center {op.work_center or 'blank'}, expected {' / '.join(expected.work_centers)}"
+    if expected.prefix and not work_center.startswith(expected.prefix):
+        return f"{op.label} work center {op.work_center or 'blank'}, expected {expected.prefix}..."
+    return ""
+
+
 def check_layout_fit(layout, routing, what="copy source"):
-    """Warnings when the routing does not have the operations the layout expects (rows would
-    shift and values land on the wrong operation). Roles: Routing.operation().
+    """Problems when the routing's whole operation overview (main + sub-operations, SAP order) is
+    not the layout's template, row by row: operation / sub-operation number, control key and the
+    fixed work centers (TMC, XQA, YMHI, known packing). [] = fits. Values are typed on fixed rows,
+    so any other shape would put them on the wrong operation (docs/operation_layouts.md).
     what: 'copy source' (CreateRouting) / 'routing' (ChangeRouting), only for the message."""
-    name = f"{what} {routing.key}"
-    has_sorting = routing.operation(Role.SORTING) is not None
-    warnings = []
-    if routing.operation(Role.PRODUCTION) is None:
-        warnings.append(f"{name} has no production operation 0020")
-    if layout.slot(Role.SORTING) and not has_sorting:
-        warnings.append(f"{name} has no YMHI sorting operation")
-    if not layout.slot(Role.SORTING) and has_sorting:
-        warnings.append(f"{name} has a YMHI sorting operation, layout {layout.id} expects none")
-    if layout.slot(Role.FINAL) and routing.operation(Role.FINAL) is None:
-        warnings.append(f"{name} has no final step (PP94)")
-    return warnings
+    name = f"{what} {routing.key} does not fit {layout.id}"
+    rows = routing.overview()
+    problems = [f"{name}: row {i} {p}" for i, (expected, op) in enumerate(zip(layout.template, rows))
+                if (p := _row_problem(expected, op))]
+    if len(rows) != len(layout.template):
+        problems.insert(0, f"{name}: {len(rows)} rows, expected {len(layout.template)}")
+    return problems
+
+
+def overview_text(routing):
+    """'0005 PP07 TMC | 0010 PPQM XQA | ...' for the Plan sheet."""
+    return " | ".join(_describe(op) for op in routing.overview())

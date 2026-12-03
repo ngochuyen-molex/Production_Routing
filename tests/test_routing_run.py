@@ -25,14 +25,16 @@ def create_row(**extra):
 
 
 def routing(counter, description, ops, status="4", deleted=False, group="M0527609"):
+    """ops: (number, control key, work center[, parent operation for a sub-operation])."""
     return Routing(RoutingKey(MAT, group, counter), description, status, deleted,
-                   tuple(Operation(n, k, wc) for n, k, wc in ops))
+                   tuple(Operation(op[0], op[1], op[2], parent=op[3] if len(op) > 3 else "") for op in ops))
 
 
+# full overviews as in SAP (docs/operation_layouts.md): 0020 has the mold as sub-operation 0010
 MOLD_LUBE = [("0005", "PP07", "TMC"), ("0010", "PPQM", "XQA"), ("0020", "PP01", "MN15-14"),
-             ("0030", "PP96", "YMHI-1"), ("0040", "PP94", "OMINS")]
+             ("0010", "PPSB", "L505276B", "0020"), ("0030", "PP96", "YMHI-1"), ("0040", "PP94", "OMINS")]
 MOLD = [("0005", "PP07", "TMC"), ("0010", "PPQM", "XQA"), ("0020", "PP01", "MF15-17"),
-        ("0030", "PP94", "OMINS")]
+        ("0010", "PPSB", "L505276A", "0020"), ("0030", "PP94", "OMINS")]
 
 
 # ---------------------------------------------------------------- requests
@@ -75,11 +77,14 @@ def test_copy_source_check_and_ranking():
     md = layouts.LAYOUTS["MD"]
     lube, plain = routing("13", "MN15-14-5052760989-L505276B-YMHI-1", MOLD_LUBE), routing("15", "5052760989 - MF15-17", MOLD)
     assert layouts.check_layout_fit(md, plain) == []
-    assert "YMHI" in layouts.check_layout_fit(md, lube)[0]
+    assert layouts.check_layout_fit(md, lube)[0] == "copy source M0527609/13 does not fit MD: 6 rows, expected 5"
     routings = MaterialRoutings(MAT, (lube, plain, routing("16", "MDTRIAL x", MOLD), routing("17", "old", MOLD, deleted=True)))
     best = routings.copy_source(fits=lambda r: not layouts.check_layout_fit(md, r), resource="MN15-20")
     assert best.key.counter == "15"        # fits the layout; newer TRIAL / flagged routings are never copied
     assert routings.copy_source(fits=lambda r: True, needs_sorting=True).key.counter == "13"
+    # a routing that does not fit is never copied, even when it is the only one
+    alone = MaterialRoutings(MAT, (routing("15", "MF15-17", [op for op in MOLD if len(op) == 3]),))
+    assert alone.copy_source(fits=lambda r: not layouts.check_layout_fit(md, r)) is None
 
 
 def test_matching_uses_routing_condition_rule():
@@ -96,7 +101,7 @@ def test_matching_uses_routing_condition_rule():
 
 
 MDTRIAL_OPS = [("0005", "PP07", "TMC"), ("0010", "PPQM", "XQA"), ("0020", "PP01", "MDTRIAL"),
-               ("0030", "PP94", "OMINS")]
+               ("0010", "PPSB", "L505276A", "0020"), ("0030", "PP94", "OMINS")]
 
 
 def test_trial_resource_only_finds_and_copies_trial_routings():
@@ -401,11 +406,17 @@ def test_delete_without_tool_never_guesses_between_routings():
 # ---------------------------------------------------------------- components + production versions
 from routing.steps.components import planned_operation  # noqa: E402
 
+def md_ops(machine, tool):
+    """Full MD overview (docs/operation_layouts.md A.4) as Operation tuple."""
+    return (Operation("0005", "PP07", "TMC"), Operation("0010", "PPQM", "XQA"), Operation("0020", "PP01", machine),
+            Operation("0010", "PPSB", tool, parent="0020"), Operation("0030", "PP94", "OMINS"))
+
+
 PV_MAT = "5013300800"
 KEY_25 = RoutingKey(PV_MAT, "M5013300", "25")
 KEY_34 = RoutingKey(PV_MAT, "M5013300", "34")
-PV_ROUTINGS = {PV_MAT: [Routing(KEY_25, "MF50-03 - L501330A", "4", operations=(Operation("0020", "PP01", "MF50-03"),)),
-                        Routing(KEY_34, "MF50-09 - L501330A", "4", operations=(Operation("0020", "PP01", "MF50-09"),))]}
+PV_ROUTINGS = {PV_MAT: [Routing(KEY_25, "MF50-03 - L501330A", "4", operations=md_ops("MF50-03", "L501330A")),
+                        Routing(KEY_34, "MF50-09 - L501330A", "4", operations=md_ops("MF50-09", "L501330A"))]}
 PV_VERSIONS = {PV_MAT: [ProductionVersion(PV_MAT, "0001", KEY_25, 1), ProductionVersion(PV_MAT, "0005", KEY_25, 2),
                         ProductionVersion(PV_MAT, "0004", KEY_34, 1)]}
 
@@ -604,7 +615,7 @@ def test_copy_source_sorting_shape_comes_from_operations_not_name():
 
 def test_copy_source_prefers_same_sorting_work_center():
     ymhi4 = [("0005", "PP07", "TMC"), ("0010", "PPQM", "XQA"), ("0020", "PP01", "MN15-14"),
-             ("0030", "PP96", "YMHI-4"), ("0040", "PP94", "OMINS")]
+             ("0010", "PPSB", "L505276B", "0020"), ("0030", "PP96", "YMHI-4"), ("0040", "PP94", "OMINS")]
     routings = MaterialRoutings(MAT, (routing("13", "a", MOLD_LUBE), routing("17", "b", ymhi4)))
     assert routings.copy_source(lambda r: True, needs_sorting=True, sorting="YMHI-1").key.counter == "13"
     assert routings.copy_source(lambda r: True, needs_sorting=True, sorting="YMHI-4").key.counter == "17"

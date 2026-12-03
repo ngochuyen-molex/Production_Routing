@@ -83,19 +83,23 @@ class CreateRouting(Step):
             if source.has_sorting != needs_sorting:      # rows would shift: never copy the wrong shape
                 plan.skip[self.name] = f"COPY_FROM {request.copy_from} must be a routing {shape}"
                 return
+            misfit = layouts.check_layout_fit(layout, source)
+            if misfit:                                   # values would land on the wrong rows
+                plan.skip[self.name] = misfit[0]
+                plan.warnings.append(f"COPY_FROM {source.key}: {layouts.overview_text(source)}")
+                return
         else:
             source = routings.copy_source(fits=lambda r: not layouts.check_layout_fit(layout, r),
                                           resource=request.resource, needs_sorting=needs_sorting,
                                           sorting=request.params.sorting)
             if source is None:
                 plan.skip[self.name] = (f"no {kind} of this material to copy from {shape} "
-                                        "(status 4, not flagged)")
+                                        f"(status 4, not flagged, layout {layout.id})")
                 return
         plan.copy_from = source
         if ("YMHI" in source.description.upper()) != source.has_sorting:
             plan.warnings.append(f"copy source {source.key}: name and operations disagree about YMHI "
                                  f"('{source.description}'); the operations were used")
-        plan.warnings.extend(layouts.check_layout_fit(layout, source))
         if not layout.verified:
             plan.warnings.append(f"layout {layout.id} not verified on SAP yet")
 
@@ -224,6 +228,18 @@ def differences(expected, current):
     return found
 
 
+def target_mismatch(layout, request, target):
+    """'' when the routing to change has the row's Resource on the machine row and its Tool on the
+    tool sub-operation, else why not (also when group / group counter were given in the file)."""
+    machine = target.operation(Role.PRODUCTION)
+    if machine is None or machine.work_center != request.resource:
+        return f"routing {target.key} machine is {machine.work_center if machine else 'missing'}, not {request.resource}"
+    tool = target.operation(Role.TOOL)
+    if layout.slot(Role.TOOL) and request.tool and (tool is None or tool.work_center != request.tool):
+        return f"routing {target.key} tool is {tool.work_center if tool else 'missing'}, not {request.tool}"
+    return ""
+
+
 class ChangeRouting(Step):
     """CA02: open the routing, type the After capacity / cavity / ME / MU on the layout rows, save.
     Only when the routing fits its layout and SAP still has the Before values."""
@@ -250,8 +266,13 @@ class ChangeRouting(Step):
         layout = change_layout(request, target)
         plan.layout = layout.id
         misfit = layouts.check_layout_fit(layout, target, what="routing")
-        if misfit:
-            plan.skip[self.name] = "; ".join(misfit)
+        if misfit:                                       # rows would shift: never type into it
+            plan.skip[self.name] = misfit[0]
+            plan.warnings.append(f"routing {target.key}: {layouts.overview_text(target)}")
+            return
+        wrong = target_mismatch(layout, request, target)
+        if wrong:
+            plan.skip[self.name] = wrong
             return
         if layout.slot(Role.TOOL) and not request.tool:
             plan.skip[self.name] = f"missing Tool for layout {layout.id}"
