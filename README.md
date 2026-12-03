@@ -84,7 +84,7 @@ accepted), `Dept`, `Material`, `Resource`, `Tool`, `Capacity`, `Tool Cavity`, `E
 
 | Where | What |
 |---|---|
-| `RESULT_ROUTING` | CA01 create (Add) / CA02 deletion flag + status 1 (Delete) |
+| `RESULT_ROUTING` | CA01 create (Add) / CA02 deletion flag + status 1 (Delete) / CA02 new capacity (Change) |
 | `RESULT_COMPALLOC` | component allocation (CA02), e.g. `Done: B1 0030: 2, 0020: 1` |
 | `RESULT_MM02` | MM02 production versions created (Add) / deleted (Delete) |
 | `RESULT_INPUT` | row not valid (reason) |
@@ -101,6 +101,39 @@ The old UiPath `progress` column is not read.
 first (keep `group` / `group counter`, they pin the exact routing).
 Design and status: [`docs/architecture.md`](docs/architecture.md); what is checked / still open:
 [`docs/verification.md`](docs/verification.md).
+
+### Change requests (new capacity / cavity / ME / MU)
+
+Change requests come on the form `4-OE-0001-04` (Before / After columns). The form is not run
+directly: it is imported into a flat change template first (`templates/change_routing.xlsx`).
+
+```powershell
+# 1. form -> '<form> - change.xlsx' next to the form (the form itself is not changed)
+routing import-change "C:\path\form.xlsx" --dept MD              # --sheet 20261126 when several sheets have rows
+
+# 2. plan only, SAP untouched -> check the Plan sheet and RESULT_ROUTING
+routing run-change "C:\path\form - change.xlsx" --dry-run
+
+# 3. one row slowly, then all rows
+routing run-change "C:\path\form - change.xlsx" --rows 2 --slow
+routing run-change "C:\path\form - change.xlsx"
+
+# empty template to fill by hand
+routing change-template "C:\path\change.xlsx"
+```
+
+Without `--dept` the Dept column stays blank: fill it before `run-change`. Packing, Print Queue,
+MM Ratio, Length of Break and Maintenance are not routing and are dropped.
+
+A row is **skipped** (reason in `RESULT_ROUTING`) when the routing is not found or several match,
+Before and After Resource / Tool differ (not supported yet), the routing does not fit its layout,
+SAP does not have the Before values (e.g. `before capacity 900 ≠ SAP 837`), After = Before, or SAP
+already has the After values. Otherwise CA02 types only base quantities and capacity / cavity /
+ME / MU in Operation Details, then saves; work centers, texts and setup are never touched.
+
+`run-change` also writes the OpCenter cycle time (same formula as `opc add-tpm`, OpCenter is not
+updated): `OPC_CURRENT_CYCLE_TIME`, `OPC_BEFORE_CYCLE_TIME`, `OPC_AFTER_CYCLE_TIME` and `OPC_CHECK`
+(`match` / `already After` / `current X ≠ before Y` / `not in OpCenter`).
 
 ## Setup (once)
 
@@ -124,6 +157,10 @@ Snowflake uses the `default` connection from your Snowflake `connections.toml`.
 
 ```powershell
 routing list
+routing run FILE [--dry-run] [--phase routing] [--only add] [--rows 5-12] [--slow] [--sheet S]
+routing import-change FORM [--sheet 20261126] [--dept MD] [-o OUT]
+routing run-change FILE [--dry-run] [--rows 5-12] [--slow] [--sheet S]
+routing change-template OUT
 routing check routing-condition FILE [-o OUT]
 routing check alt-bom FILE
 routing check delete-status FILE
@@ -158,7 +195,8 @@ efficiency / utilization. Rules, documented exceptions and known gaps:
 | `src/routing/data/` | SQL queries only, one file per topic, return DataFrames |
 | `src/routing/checks/` | stand-alone checks (business logic) |
 | `src/routing/opc/` | OpCenter upload-file generators, see `docs/opc.md` |
-| `src/routing/pipelines/` | `routing run`: plan, phases, recipes, Excel results |
+| `src/routing/pipelines/` | `routing run`: plan, phases, recipes, Excel results; `change_import.py`: import-change (form -> template); `change.py`: run-change |
+| `templates/` | empty change template (`change_routing.xlsx`) |
 | `src/routing/cli.py` | the `routing` command |
 | `sql/`, `notebooks/`, `docs/` | ad-hoc SQL, notebook, notes |
 | `archive/` | retired code kept for reference (`pre_uipath`), not importable |
@@ -185,7 +223,7 @@ longer needed. UiPath keeps running until each Python branch is proven on SAP.
 | Create | CA01 copy a routing of the same material -> component allocation (CA02, all or one alt BOM) -> production versions (MM02) -> OpCenter TPM + workflow files |
 | Delete | CA02 deletion flag + status 1 -> delete the production versions (MM02) -> OpCenter delete TPM / workflow |
 | Assign Components | component allocation (CA02) on an existing routing |
-| Later | change capacity, change work center, rename routings / versions (design in `docs/architecture.md`) |
+| Later | change work center, rename routings / versions (design in `docs/architecture.md`); change capacity is built (`run-change`) |
 
 **Docs**
 

@@ -65,6 +65,18 @@ Nothing has been run against real SAP yet.
 - [x] Operation layout per department (rows, work centers, base qty, Operation Details incl. setup
       for MD) written down in one place; see I.2 / I.3 (2026-11-18)
 - [ ] Delete order inside a row (routing inactivated first, then versions deleted) - confirm on SAP
+- [ ] **Change: resource / tool change (Before != After Resource or Tool)** (deferred 2026-12-02).
+      `ChangeRouting` skips these rows ("resource / tool change not supported yet"): the operation
+      structure is fixed after creation. To do: turn such a row into Create (new resource / tool) +
+      Delete (old routing), with the After values as the Create input.
+- [ ] **Change: first live run per layout** (2026-12-02). CA02 overview rows are assumed to be the
+      CA01 layout rows (UiPath `change_capacity_molding` typed rows 2, 3, 4 = MD rows 2, 3, 4); MD types
+      base qty / cavity / ME / MU in Operation Details of rows 2 and 3, final base qty on row 4.
+      Check one AS and one MD change in SAP after the run. Dry run 2026-12-02 on the sample form: 7
+      rows say Resource `MN15-17` while SAP has `MF15-17` (routing not found, form error), 2 already
+      changed, 4 ready.
+- [ ] Change: Unit only drives the OpCenter cycle time (Shot/H x cavity, Pcs/H not); the SAP values
+      typed are the same for both. Confirm Pcs/H change rows do not exist for MD / STP.
 - [ ] Packaging -> 0030 also in sorting routings (0030 = YMHI, not the pack step) - confirm
 - [ ] More workflow types than AS, PLT, STP, MD, MD_SORTING (AS / STP with sorting, hi-coat,
       regrinding, automation cutting, plating with rewind)? each = one `LAYOUTS` entry

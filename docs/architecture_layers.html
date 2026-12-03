@@ -161,7 +161,7 @@
  <tr><td rowspan="4"><code>plan()</code></td><td><code>ctx.routings(material)</code></td><td>resolve / data</td></tr>
  <tr><td><code>matching_routings</code> / <code>Routing.matches</code> - already exists? skip</td><td>model</td></tr>
  <tr><td><code>layout_for</code>, <code>missing_inputs</code>, <code>description</code></td><td>layouts</td></tr>
- <tr><td><code>MaterialRoutings.copy_source(fits=check_copy_source)</code> -&gt; <code>plan.copy_from</code></td><td>model + layouts</td></tr>
+ <tr><td><code>MaterialRoutings.copy_source(fits=check_layout_fit)</code> -&gt; <code>plan.copy_from</code></td><td>model + layouts</td></tr>
  <tr><td rowspan="3"><code>run()</code></td><td><code>ca01.start / choose_copy_source / choose_alt_bom / fill_header</code></td><td>sap/screens</td></tr>
  <tr><td><code>layouts.operation_values</code> -&gt; <code>operations.set_work_center / set_base_quantity / set_details</code></td><td>layouts + sap/screens</td></tr>
  <tr><td><code>ca02.save</code> -&gt; <code>row.key</code> -&gt; <code>StepResult.done</code></td><td>sap/screens + model</td></tr>

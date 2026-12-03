@@ -10,7 +10,7 @@ Background, decisions and SAP facts: `README.md` (Background: replacing UiPath).
 | model | `model/` (enums, entities, requests, result, row_state) | built, tested |
 | pipeline | `pipelines/run.py`, `recipes.py`, `workbook.py` (in the existing `pipelines/` folder, not a new `pipeline/`) | built, tested; `routing run FILE --dry-run` checked against Snowflake |
 | SAP core | `sap/session.py`, `elements.py`, `table.py` | built, **not run against SAP** |
-| routing phase | `sap/screens/ca01.py`, `ca02.py`, `operations.py`, `layouts/`, `resolve/routings.py`, `steps/routing.py` (`CreateRouting`, `InactivateRouting`) | built, fake-SAP tests; open element ids: `docs/verification.md` |
+| routing phase | `sap/screens/ca01.py`, `ca02.py`, `operations.py`, `layouts/`, `resolve/routings.py`, `steps/routing.py` (`CreateRouting`, `InactivateRouting`, `ChangeRouting`) | built, fake-SAP tests; open element ids: `docs/verification.md` |
 | components phase | `sap/screens/components.py`, `steps/components.py` (`AllocateComponents`) | built (screen code + 0030 / 0020 rule copied from `SAP_automation`), plan tested, **not run against SAP** |
 | pv phase | `sap/screens/mm02.py`, `steps/production_version.py` (`CreateProductionVersion`, `DeleteProductionVersion`), `data/bom.alt_bom_numbers` | built (MM02 create copied from `SAP_automation`; delete button confirmed in 4 UiPath flows), plan tested + dry run on Snowflake |
 | opc phase | - | not built |
@@ -26,7 +26,19 @@ Scope = the UiPath files the user runs (`docs/uipath_flows.md` 1.1) and what the
 | `change_routing/inactive_routing` | Action `Delete` -> `InactivateRouting` | built |
 | `production_version_main`: Add (`add_pd`, `add_production_detail`), DELETE (`delete_production_version`) | `CreateProductionVersion`, `DeleteProductionVersion` | built |
 | `change_resource` | - | **backlog**: planned as Delete old + Create new (section 9) |
-| `delete_pd_textdesc`, `delete_all_pd`, `delete_product_version`, `delete_routing`, `change_capacity*`, `change_wc_sap`, `change_routing/choose_routing` | - | **out of scope** (not run / not invoked by the files above) |
+| `change_capacity`, `change_capacity_molding` | Action **`Change`** -> `ChangeRouting` (change template, `routing import-change` / `run-change`) | built (2026-12-02), fake-SAP tests + dry run on Snowflake / OpCenter; **not run against SAP** |
+| `delete_pd_textdesc`, `delete_all_pd`, `delete_product_version`, `delete_routing`, `change_wc_sap`, `change_routing/choose_routing` | - | **out of scope** (not run / not invoked by the files above) |
+
+Change (request form `4-OE-0001-04`, Before / After): `routing import-change FORM [--dept MD]` writes a
+flat change template next to the form (the form is never changed; packing / print queue / MM ratio /
+break / maintenance columns are dropped). `routing run-change FILE` plans and runs only the routing
+phase: the routing is found like Delete; skipped when Before Resource / Tool != After (not supported yet,
+verification.md), when it does not fit its layout (`check_layout_fit`, molding sorting shape taken from
+the routing), when SAP (PLPO via `data/operation_values`) does not have the Before capacity / cavity /
+ME / MU / final qty, when After = Before or when SAP already has the After values. CA02 types only base
+quantities and the capacity Operation Details (base qty, cavity, ME, MU), never work centers, texts or
+setup. Afterwards `OPC_CURRENT / BEFORE / AFTER_CYCLE_TIME` + `OPC_CHECK` are written to the same sheet
+with the add-tpm formula (`opc/cycle_time.py`); OpCenter itself is not updated.
 
 Assign Components (UiPath `main_bom_assignment`): the routing is found like Delete (group / group
 counter, else resource + tool + sorting; several matches -> skip, never guess; flagged -> skip);
@@ -102,7 +114,7 @@ that group + counter in the popup. Reasons:
 |---|---|---|
 | visible before it happens | no - known only after the routing is created | yes - Plan sheet and `COPY_FROM_*` columns, also in `--dry-run` |
 | can be changed by the user | no | yes - type another group / counter |
-| checks the copied operations fit the layout | no - wrong source = values typed on the wrong rows | yes - `check_copy_source` (sorting step, final step) |
+| checks the copied operations fit the layout | no - wrong source = values typed on the wrong rows | yes - `check_layout_fit` (sorting step, final step) |
 | how the row is picked | by position: first matching row on the visible page | by value: group + counter, through all pages |
 | nothing matches | clicks row -1, the run stops | row skipped / warned with a reason, other rows go on |
 | choice between several valid sources | always the first one | ranked: layout fits, same resource, newest counter |
@@ -132,7 +144,7 @@ The first version of the resolver was a seventh variant; it now uses the routing
   `Routing.operation(role)`, `Routing.can_be_copied`, `MaterialRoutings.matching / copy_source /
   group_size`, `MaterialVersions.on / has / missing / next_number`, `ProductionVersion.text_for`;
 - switched to it: `checks/routing_condition.py`, `checks/pv_exist.py` (also uses `AltBomChoice`),
-  the planner (`steps/routing.py`), `layouts/select.check_copy_source`;
+  the planner (`steps/routing.py`), `layouts/select.check_layout_fit`;
 - **before / after on real data**: both checks gave identical output for the same input
   (8 routing condition rows incl. inactive / not at plant, 4 pv rows incl. ALL BOM / blank group);
 - still own logic, to switch next (each with a before / after run): `checks/operation_values.py`
@@ -144,7 +156,7 @@ Other overlaps:
   `deleted_status_0020`; the old ones can be derived from it once the checks share the matcher.
 - `checks/pv_exist` Alt Bom parsing: **done**, uses `AltBomChoice.parse`.
 - Operation roles: `checks/operation_values.pick_operations` (0020 / YMHI / PP94) and
-  `layouts/select.check_copy_source` (YMHI / PP94) define the same roles in two places (same rules now).
+  `layouts/select.check_layout_fit` (YMHI / PP94) define the same roles in two places (same rules now).
 - Future pv phase must reuse `data/production_version.by_routing` and `data/bom` (not new queries).
 
 ---
@@ -201,8 +213,8 @@ Everything a phase needs about "which routing" is the **routing key**:
 
 ```
           Excel row (input)                    Plan sheet / row columns (written)
-          ─────────────────                    ──────────────────────────────────
-          Action, Material, Resource,   ──►    plan:    COPY_FROM_GROUP, COPY_FROM_GC, ALT_BOMS, STEPS
+          â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€                    â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+          Action, Material, Resource,   â”€â”€â–º    plan:    COPY_FROM_GROUP, COPY_FROM_GC, ALT_BOMS, STEPS
           Tool, Dept, Capacity, Alt Bom,       results: group, group counter      (routing phase)
           Tool Cavity, Sorting, ...                     RESULT_ROUTING            (routing phase)
                                                         RESULT_COMPALLOC          (components phase)
@@ -224,7 +236,7 @@ to Excel after each step.
 
 ## 4. Which steps a row gets
 
-Steps per phase and action (✓ = the step applies; conditions in brackets):
+Steps per phase and action (âœ“ = the step applies; conditions in brackets):
 
 | Phase | Create | Delete | Change capacity (later) | Change work center (later) |
 |---|---|---|---|---|
@@ -293,7 +305,7 @@ src/routing/
 
   layouts/          new         production workflow types as data (section 5.2)
     catalog.py                  LAYOUTS: AS, PLT, STP, MD, MD_SORTING
-    select.py                   layout_for, description, operation_values, check_copy_source
+    select.py                   layout_for, description, operation_values, check_layout_fit
 
   resolve/          new         Snowflake rows -> entities (uses data/)
     routings.py                 load / load_versions / load_alt_boms -> MaterialRoutings, MaterialVersions,
@@ -473,7 +485,7 @@ class Routing:
         """THE role rule (from checks/operation_values): production 0020, sorting YMHI after it,
         final PP94 = last operation (ZP04 = trial routing, never final)."""
 
-    def fits(self, layout) -> list[str]:        # today: layouts.select.check_copy_source
+    def fits(self, layout) -> list[str]:        # today: layouts.select.check_layout_fit
         ...
 
 
@@ -526,7 +538,7 @@ moves to the entity. Each check is changed with a before / after run on the same
 Decided: TRIAL is excluded as copy source only, not from matching (section 0).
 
 Built differently from the sketch above: `Routing.fits(layout)` stays in
-`layouts/select.check_copy_source` (model must not import layouts); `MaterialRoutings.copy_source`
+`layouts/select.check_layout_fit` (model must not import layouts); `MaterialRoutings.copy_source`
 takes a `fits` function instead of the layout. `OperationValue` (the to-type list) moved from
 `model/entities.py` to `layouts/select.py`, because it is not something that exists in SAP.
 
@@ -665,7 +677,7 @@ layout_for(request) -> OperationLayout                        # MD + sorting -> 
 description(layout, request) -> str                            # blank parts left out, max 40 characters
 operation_values(layout, request) -> list[OperationValue]      # what CreateRouting types, row by row
 missing_inputs(layout, request) -> list[str]
-check_copy_source(layout, routing) -> list[str]                # warnings: sorting / final step not where expected
+check_layout_fit(layout, routing) -> list[str]                # warnings: sorting / final step not where expected
 ```
 
 Difference from the design: `description` is a tuple of parts, not a format string; detail
@@ -792,7 +804,7 @@ What already supports it:
 - CA01 copy dialog types the source material (`sap/screens/ca01.choose_copy_source` uses
   `source.material`), so the SAP side needs no new screen;
 - `RoutingKey` carries the material; the planner can load the other material's routings
-  (`Context.load_routings`) and check them with the same rules (`can_be_copied`, `check_copy_source`).
+  (`Context.load_routings`) and check them with the same rules (`can_be_copied`, `check_layout_fit`).
 
 What is new / to decide then:
 - `Request.copy_from` with a material different from the row (read `COPY_FROM_MATERIAL`);
