@@ -74,10 +74,10 @@ def test_layout_reports_missing_inputs_and_long_description():
 def test_copy_source_check_and_ranking():
     md = layouts.LAYOUTS["MD"]
     lube, plain = routing("13", "MN15-14-5052760989-L505276B-YMHI-1", MOLD_LUBE), routing("15", "5052760989 - MF15-17", MOLD)
-    assert layouts.check_copy_source(md, plain) == []
-    assert "YMHI" in layouts.check_copy_source(md, lube)[0]
+    assert layouts.check_layout_fit(md, plain) == []
+    assert "YMHI" in layouts.check_layout_fit(md, lube)[0]
     routings = MaterialRoutings(MAT, (lube, plain, routing("16", "MDTRIAL x", MOLD), routing("17", "old", MOLD, deleted=True)))
-    best = routings.copy_source(fits=lambda r: not layouts.check_copy_source(md, r), resource="MN15-20")
+    best = routings.copy_source(fits=lambda r: not layouts.check_layout_fit(md, r), resource="MN15-20")
     assert best.key.counter == "15"        # fits the layout; newer TRIAL / flagged routings are never copied
     assert routings.copy_source(fits=lambda r: True, needs_sorting=True).key.counter == "13"
 
@@ -699,7 +699,7 @@ def test_action_is_case_insensitive_and_unknown_action_does_nothing():
     assert request_from_row(2, {"Action": "assign components", "Dept": "MD", "Material": MAT,
                                 "Resource": "X"}).action is Action.ASSIGN
     with pytest.raises(InputError, match="unknown"):
-        request_from_row(2, create_row(Action="CHANGE"))
+        request_from_row(2, create_row(Action="RENAME"))
 
 
 def test_setup_check_after_header_gets_setup_1_h_until_operation_overview():

@@ -105,6 +105,18 @@ class Routing:
 
 
 @dataclass(frozen=True)
+class RoutingValues:
+    """Current values of one routing (data/operation_values, PLPO): what a change row's Before
+    values are compared with. None = not in SAP (no such operation / blank field)."""
+    capacity: float | None = None           # base qty 0020
+    tool_cavity: float | None = None        # header qty UMREZ at 0020
+    efficiency: float | None = None         # USR04 at 0020
+    utilization: float | None = None        # USR05 at 0020
+    sorting_qty: float | None = None        # base qty of the YMHI operation
+    final_qty: float | None = None          # base qty of the last PP94 operation
+
+
+@dataclass(frozen=True)
 class MaterialRoutings:
     """All routings of one material still in SAP (active or deletion-flagged)."""
     material: str

@@ -86,10 +86,11 @@ def missing_inputs(layout, request):
     return missing
 
 
-def check_copy_source(layout, routing):
-    """Warnings when the routing to copy does not have the operations the layout expects
-    (rows would shift and values land on the wrong operation). Roles: Routing.operation()."""
-    name = f"copy source {routing.key}"
+def check_layout_fit(layout, routing, what="copy source"):
+    """Warnings when the routing does not have the operations the layout expects (rows would
+    shift and values land on the wrong operation). Roles: Routing.operation().
+    what: 'copy source' (CreateRouting) / 'routing' (ChangeRouting), only for the message."""
+    name = f"{what} {routing.key}"
     has_sorting = routing.operation(Role.SORTING) is not None
     warnings = []
     if routing.operation(Role.PRODUCTION) is None:

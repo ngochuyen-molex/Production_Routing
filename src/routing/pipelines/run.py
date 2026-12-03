@@ -55,6 +55,9 @@ def plan_rows(states, ctx, phases=PHASES, recipes=recipe_book.RECIPES):
     materials = [s.request.material for s in states]
     ctx.load_routings(materials)
     ctx.load_material_status(materials)
+    changes = [s.request.material for s in states if s.request.action is Action.CHANGE]
+    if changes:
+        ctx.load_routing_values(changes)
     for row in states:
         steps = recipe_book.steps_for(row, phases, recipes)
         row.plan.steps = [s.name for s in steps]

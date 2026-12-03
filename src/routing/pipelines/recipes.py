@@ -2,13 +2,14 @@
 from routing.model.enums import PHASES, Action
 from routing.steps.components import AllocateComponents
 from routing.steps.production_version import CreateProductionVersion, DeleteProductionVersion
-from routing.steps.routing import CreateRouting, InactivateRouting
+from routing.steps.routing import ChangeRouting, CreateRouting, InactivateRouting
 
 # Action -> steps; run in phase order (routing -> components -> pv -> opc). opc steps come next.
 RECIPES = {
     Action.CREATE: [CreateRouting(), AllocateComponents(), CreateProductionVersion()],
     Action.DELETE: [InactivateRouting(), DeleteProductionVersion()],
     Action.ASSIGN: [AllocateComponents()],
+    Action.CHANGE: [ChangeRouting()],           # routing only: OpCenter cycle time is reported, not uploaded
 }
 
 

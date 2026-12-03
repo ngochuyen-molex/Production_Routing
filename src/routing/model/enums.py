@@ -5,7 +5,8 @@ class Action(str, Enum):
     CREATE = "Add"                  # the name used in the request files (UiPath "Add")
     DELETE = "Delete"
     ASSIGN = "Assign Components"    # existing routing: allocate unassigned components (UiPath main_bom_assignment)
-    # later: CHANGE_CAPACITY, CHANGE_WORK_CENTER, RENAME
+    CHANGE = "Change"               # existing routing: new capacity / cavity / eff / util (change template)
+    # later: CHANGE_WORK_CENTER, RENAME
 
     @classmethod
     def parse(cls, value):

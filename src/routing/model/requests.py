@@ -70,6 +70,38 @@ class AssignParams:
 
 
 @dataclass(frozen=True)
+class ChangeValues:
+    """One side (Before or After) of a change row. Same names as CreateParams, so the layout
+    formulas (layouts/select.py) work on it. None = blank in the file."""
+    capacity: float | None = None
+    tool_cavity: int | None = None
+    efficiency: float | None = None
+    utilization: float | None = None
+    sorting: str = ""
+    sorting_capacity: float | None = None
+
+    @property
+    def capacity_x_cavity(self):
+        return None if self.capacity is None else self.capacity * (self.tool_cavity or 1)
+
+
+SHOT_UNITS = ("", "SHOT/H", "SHOT/HR", "SHOTS/H")     # blank = Shot/H, as the add_tpm 'Capacity' column
+PCS_UNITS = ("PCS/H", "PCS/HR", "PC/H")
+
+
+@dataclass(frozen=True)
+class ChangeParams:
+    """Change an existing routing (change template). The routing is found with the Before
+    Resource / Tool (Request.resource / tool); after_resource / after_tool only detect a move."""
+    before: ChangeValues
+    after: ChangeValues
+    after_resource: str = ""
+    after_tool: str = ""
+    unit_is_shot: bool = True           # Shot/H: cycle time x tool cavity; Pcs/H: not
+    sorting: str = ""                   # layout_for / matching read params.sorting
+
+
+@dataclass(frozen=True)
 class Request:
     excel_row: int                      # sheet row number (header = 1), e.g. 2 for the first data row
     action: Action
@@ -79,7 +111,7 @@ class Request:
     tool: str = ""
     key: RoutingKey | None = None       # group / group counter given in the file
     copy_from: RoutingKey | None = None # Create: COPY_FROM_GROUP / COPY_FROM_GC override in the file
-    params: CreateParams | DeleteParams | AssignParams | None = None
+    params: CreateParams | DeleteParams | AssignParams | ChangeParams | None = None
 
 
 # ============================================================
@@ -133,8 +165,41 @@ def read_assign_params(values):
                         alt_bom=AltBomChoice.parse(values.get("Alt Bom")))
 
 
+CHANGE_FIELDS = (("capacity", "Capacity"), ("tool_cavity", "Tool Cavity"), ("efficiency", "Efficiency"),
+                 ("utilization", "Utilization"), ("sorting_capacity", "Sorting Capacity"))
+
+
+def _change_values(values, side, sorting, fallback=None):
+    """'Before' / 'After' columns -> ChangeValues; a blank After value keeps the Before value."""
+    found = {}
+    for name, column in CHANGE_FIELDS:
+        number = _number(values, f"{side} {column}")
+        found[name] = number if number is not None or fallback is None else getattr(fallback, name)
+    if found["tool_cavity"] is not None:
+        found["tool_cavity"] = int(found["tool_cavity"])
+    return ChangeValues(sorting=sorting, **found)
+
+
+def read_change_params(values):
+    sorting = clean_tool(values.get("Sorting/ Lubricant"))
+    before = _change_values(values, "Before", sorting)
+    after = _change_values(values, "After", sorting, fallback=before)
+    if after.capacity is None:
+        raise InputError("After Capacity missing")
+    if sorting and after.sorting_capacity is None:
+        raise InputError("After Sorting Capacity missing")
+    unit = _text(values, "Unit").upper().replace(" ", "")
+    if unit not in SHOT_UNITS + PCS_UNITS:
+        raise InputError(f"Unit '{_text(values, 'Unit')}' unknown (use Shot/H or Pcs/H)")
+    return ChangeParams(before=before, after=after,
+                        after_resource=_text(values, "After Resource") or _text(values, "Resource"),
+                        after_tool=clean_tool(values.get("After Tool")) if _text(values, "After Tool")
+                        else clean_tool(values.get("Tool")),
+                        unit_is_shot=unit in SHOT_UNITS, sorting=sorting)
+
+
 PARAM_READERS = {Action.CREATE: read_create_params, Action.DELETE: read_delete_params,
-                 Action.ASSIGN: read_assign_params}
+                 Action.ASSIGN: read_assign_params, Action.CHANGE: read_change_params}
 
 
 def request_from_row(excel_row, values):

@@ -14,12 +14,13 @@ PLAN_SHEET = "Plan"
 LOG_SHEET = "Run log"
 RESULT_PREFIX = "RESULT_"
 # One result column per kind of work. A row has one Action, so Add and Delete share a column:
-#   RESULT_ROUTING   CA01 create (Add)  /  CA02 deletion flag + status 1 (Delete)
+#   RESULT_ROUTING   CA01 create (Add)  /  CA02 deletion flag + status 1 (Delete) / CA02 new capacity (Change)
 #   RESULT_COMPALLOC CA02 component allocation (Add, Assign Components)
 #   RESULT_MM02      MM02 production versions created (Add) / deleted (Delete)
 RESULT_COLUMNS = {
     "CreateRouting": "RESULT_ROUTING",
     "InactivateRouting": "RESULT_ROUTING",
+    "ChangeRouting": "RESULT_ROUTING",
     "AllocateComponents": "RESULT_COMPALLOC",
     "CreateProductionVersion": "RESULT_MM02",
     "DeleteProductionVersion": "RESULT_MM02",

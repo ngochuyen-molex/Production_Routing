@@ -13,6 +13,7 @@ class Context:
         self._sf, self._sap = sf, sap
         self._owns_sf = sf is None
         self._routings, self._versions, self._alt_boms, self._status = {}, {}, {}, {}
+        self._values = {}
 
     @property
     def sf(self):
@@ -51,6 +52,17 @@ class Context:
         if material not in self._alt_boms:
             self._alt_boms.update(routing_resolve.load_alt_boms(self.sf, [material], self.plant))
         return self._alt_boms[material]
+
+    def load_routing_values(self, materials):
+        """Current capacity / cavity / eff / util of every routing of these materials, one query (planner)."""
+        missing = [m for m in dict.fromkeys(materials) if m not in self._values]
+        if missing:
+            self._values.update(routing_resolve.load_values(self.sf, missing, self.plant))
+
+    def routing_values(self, material):
+        """{RoutingKey: RoutingValues} of one material."""
+        self.load_routing_values([material])
+        return self._values[material]
 
     def load_material_status(self, materials):
         """Plant material status (MARC.MMSTA) of these materials in one query (planner)."""
