@@ -34,14 +34,20 @@ class RoutingKey:
 
 @dataclass(frozen=True)
 class Operation:
-    number: str                 # VORNR, e.g. "0020"
+    number: str                 # VORNR, e.g. "0020"; for a sub-operation its own number, e.g. "0010"
     control_key: str = ""       # STEUS, e.g. "PP01"
     work_center: str = ""
     base_quantity: float | None = None
+    parent: str = ""            # sub-operation (SOp): number of its main operation, e.g. "0020"; "" = main
 
     @property
     def is_sorting(self):
         return self.work_center.upper().startswith(SORTING_PREFIX)
+
+    @property
+    def label(self):
+        """'0020' / '0020/0010' as in the SAP overview (Op / SOp)."""
+        return f"{self.parent}/{self.number}" if self.parent else self.number
 
 
 @dataclass(frozen=True)
@@ -50,7 +56,23 @@ class Routing:
     description: str = ""       # KTEXT
     status: str = ""            # STATU: "4" production, "1" inactive
     deleted: bool = False       # DELKZ = X (deletion flag, still in SAP)
-    operations: tuple[Operation, ...] = ()
+    operations: tuple[Operation, ...] = ()      # main operations and sub-operations
+
+    def main_operations(self):
+        return [op for op in self.operations if not op.parent]
+
+    def overview(self):
+        """Operations in SAP operation-overview order: main operations by number, each followed by
+        its own sub-operations by number (row 0 = first line, as the layout rows)."""
+        subs = {}
+        for op in self.operations:
+            if op.parent:
+                subs.setdefault(op.parent, []).append(op)
+        rows = []
+        for op in sorted(self.main_operations(), key=lambda o: o.number):
+            rows.append(op)
+            rows.extend(sorted(subs.get(op.number, ()), key=lambda o: o.number))
+        return rows
 
     @property
     def is_trial(self):
@@ -80,7 +102,8 @@ class Routing:
                 and self.is_trial == is_trial_resource(resource))
 
     def work_centers(self):
-        return [op.work_center for op in self.operations]
+        """Work centers of the main operations (the tool of a sub-operation is not a resource)."""
+        return [op.work_center for op in self.main_operations()]
 
     def matches(self, resource, *texts):
         """THE rule of checks/routing_condition: `resource` is the work center of one of the
@@ -90,12 +113,15 @@ class Routing:
         return all(text in self.description for text in texts if text)
 
     def operation(self, role):
-        """Operation playing `role` (docs/operation_values.md): production = 0020, sorting = YMHI
-        after it, final = last PP94 after it (ZP04 = trial, never final). TOOL is a sub-operation, not in Snowflake: None."""
-        ops = sorted(self.operations, key=lambda op: op.number)
+        """Main operation playing `role` (docs/operation_values.md): production = 0020, sorting = YMHI
+        after it, final = last PP94 after it (ZP04 = trial, never final). TOOL = the first
+        sub-operation of 0020 (the mold / die)."""
+        ops = sorted(self.main_operations(), key=lambda op: op.number)
         production = next((op for op in ops if op.number == PRODUCTION_OPERATION), None)
         if role is OperationRole.PRODUCTION:
             return production
+        if role is OperationRole.TOOL:
+            return next((op for op in self.overview() if op.parent == PRODUCTION_OPERATION), None)
         after = [op for op in ops if production is None or op.number > production.number]
         if role is OperationRole.SORTING:
             return next((op for op in after if op.is_sorting), None)

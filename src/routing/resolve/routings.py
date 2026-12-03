@@ -37,7 +37,8 @@ def routings_from_operations(df, materials=()):
             operations = tuple(
                 Operation(number=_text(op.OPERATION_NUMBER), control_key=_text(op.CONTROL_KEY),
                           work_center=_text(op.WORK_CENTER),
-                          base_quantity=None if pd.isna(op.BASE_QUANTITY) else float(op.BASE_QUANTITY))
+                          base_quantity=None if pd.isna(op.BASE_QUANTITY) else float(op.BASE_QUANTITY),
+                          parent=_text(getattr(op, "PARENT_OPERATION", "")))
                 for op in ops.sort_values("OPERATION_NUMBER").itertuples() if _text(op.OPERATION_NUMBER))
             grouped[material].append(Routing(
                 key=RoutingKey(material, _text(group), counter), description=_text(first.ROUTING_DESCRIPTION),
