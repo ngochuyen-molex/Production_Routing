@@ -128,5 +128,12 @@ def test_cycle_time_columns(tmp_path, monkeypatch):
     ws = load_workbook(path).active
     header = {c.value: c.column for c in ws[1]}
     got = {name: ws.cell(2, header[name]).value for name in change.OPC_COLUMNS}
-    assert got == {"OPC_CURRENT_CYCLE_TIME": 6529, "OPC_BEFORE_CYCLE_TIME": 6529,      # 837 x 8 x 0.975
-                   "OPC_AFTER_CYCLE_TIME": 5616, "OPC_CHECK": "match"}                  # 720 x 8 x 0.975
+    assert got == {"OPC_CURRENT_CYCLE_TIME": 6529,                                     # from OpCenter, as is
+                   "OPC_AFTER_CYCLE_TIME": 5616}                                       # 720 x 8 x 0.975
+    assert "OPC_BEFORE_CYCLE_TIME" not in header and "OPC_CHECK" not in header
+
+    other = pd.concat([existing, existing.assign(mlxIdealCycleTime=7000, mlxERPRoute=f"{MAT}-16")])
+    change.add_cycle_times(path, existing=other)                 # two values, no group counter to pick one
+    assert load_workbook(path).active.cell(2, header["OPC_CURRENT_CYCLE_TIME"]).value == "several values"
+    change.add_cycle_times(path, existing=existing.iloc[0:0])
+    assert load_workbook(path).active.cell(2, header["OPC_CURRENT_CYCLE_TIME"]).value == "not found"

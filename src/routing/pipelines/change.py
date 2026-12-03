@@ -13,7 +13,7 @@ from routing.model.requests import InputError, request_from_row
 from routing.opc.cycle_time import ideal_cycle_times
 from routing.pipelines.workbook import RequestWorkbook
 
-OPC_COLUMNS = ["OPC_CURRENT_CYCLE_TIME", "OPC_BEFORE_CYCLE_TIME", "OPC_AFTER_CYCLE_TIME", "OPC_CHECK"]
+OPC_COLUMNS = ["OPC_CURRENT_CYCLE_TIME", "OPC_AFTER_CYCLE_TIME"]    # current in OpCenter (reference), value to enter
 
 
 # ------------------------------------------------------------------ OpCenter cycle time
@@ -38,7 +38,7 @@ def _current_cycle_time(existing, request):
     ('<material>-<group counter>') only picks between several matches: on a dry run the group
     counter is not in the file yet."""
     if existing.empty:
-        return None
+        return "not found"
     rows = existing[(existing["Name"].map(clean_string) == request.material)
                     & (existing["Resource"].map(clean_string) == request.resource)]
     tools = rows["ToolPlan"].map(clean_tool)
@@ -48,23 +48,16 @@ def _current_cycle_time(existing, request):
         route = request.material if counter in ("", "1") else f"{request.material}-{counter}"
         rows = rows[rows["mlxERPRoute"].map(clean_tool) == route]
     values = pd.to_numeric(rows["mlxIdealCycleTime"], errors="coerce").dropna().unique()
-    return int(values[0]) if len(values) == 1 else None
-
-
-def opc_check(current, before, after):
-    if before is None or after is None:
-        return "no cycle time (Dept / capacity)"
-    if current is None:
-        return "not in OpCenter"
-    if current == after:
-        return "already After"
-    return "match" if current == before else f"current {current} ≠ before {before}"
+    if len(values) == 1:
+        return int(values[0])
+    return "several values" if len(values) else "not found"
 
 
 def add_cycle_times(path, sheet=None, existing=None):
-    """OPC_* columns on every change row: cycle time from the Before and After values (same formula,
-    exclusions and efficiency file as opc add-tpm) and the current value in OpCenter.
-    OpCenter is never updated. existing = TPM rows (tests); None = read from OpCenter."""
+    """OPC_* columns on every change row: the cycle time from the After values (same formula,
+    exclusions and efficiency file as opc add-tpm) = the value to enter in OpCenter, and the current
+    value in OpCenter for reference (a note when there is no single value). OpCenter is never
+    updated. existing = TPM rows (tests); None = read from OpCenter."""
     from routing.opc import add_tpm
 
     book = RequestWorkbook(path, sheet=sheet)
@@ -79,27 +72,21 @@ def add_cycle_times(path, sheet=None, existing=None):
     if not requests:
         return book.path
     efficiency_lookup, utilization_lookup = add_tpm.load_efficiency_lookup()
-    before = ideal_cycle_times(**_cycle_time_inputs(requests, "before", efficiency_lookup, utilization_lookup))[0]
     after = ideal_cycle_times(**_cycle_time_inputs(requests, "after", efficiency_lookup, utilization_lookup))[0]
     if existing is None:
         try:
             existing = add_tpm.fetch_existing_tool_plan_matrix(sorted({r.material for r in requests}))
-        except Exception as error:          # OpCenter not reachable: the cycle times are still written
+        except Exception as error:          # OpCenter not reachable: the After cycle time is still written
             print(f"OpCenter not read: {error}")
     for i, request in enumerate(requests):
         row = request.excel_row
         if request.resource.upper() in add_tpm.EXCLUDED_RESOURCES:
-            book.write(row, "OPC_CHECK", "resource excluded from OpCenter")
+            book.write(row, OPC_COLUMNS[0], "excluded resource")
             continue
-        b = None if pd.isna(before.iloc[i]) else int(round(before.iloc[i]))
-        a = None if pd.isna(after.iloc[i]) else int(round(after.iloc[i]))
         # request.key: group / group counter of the file, or written there by run-change
-        current = _current_cycle_time(existing, request) if existing is not None else None
+        current = _current_cycle_time(existing, request) if existing is not None else "OpCenter not read"
         book.write(row, OPC_COLUMNS[0], current)
-        book.write(row, OPC_COLUMNS[1], b)
-        book.write(row, OPC_COLUMNS[2], a)
-        book.write(row, OPC_COLUMNS[3], opc_check(current, b, a) if existing is not None
-                   else "OpCenter not read")
+        book.write(row, OPC_COLUMNS[1], None if pd.isna(after.iloc[i]) else int(round(after.iloc[i])))
     return book.save()
 
 
