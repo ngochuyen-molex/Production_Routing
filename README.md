@@ -126,7 +126,9 @@ Without `--dept` the Dept column stays blank: fill it before `run-change`. Packi
 MM Ratio, Length of Break and Maintenance are not routing and are dropped.
 
 A row is **skipped** (reason in `RESULT_ROUTING`) when the routing is not found or several match,
-Before and After Resource / Tool differ (not supported yet), the routing does not fit its layout,
+Before and After Resource / Tool differ (not supported yet), the routing's whole operation overview
+is not its layout's template ([`docs/operation_layouts.md`](docs/operation_layouts.md)) or its
+machine / tool is not the row's Resource / Tool,
 SAP does not have the Before values (e.g. `before capacity 900 ≠ SAP 837`), After = Before, or SAP
 already has the After values. Otherwise CA02 types only base quantities and capacity / cavity /
 ME / MU in Operation Details, then saves; work centers, texts and setup are never touched.

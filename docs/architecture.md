@@ -33,8 +33,9 @@ Change (request form `4-OE-0001-04`, Before / After): `routing import-change FOR
 flat change template next to the form (the form is never changed; packing / print queue / MM ratio /
 break / maintenance columns are dropped). `routing run-change FILE` plans and runs only the routing
 phase: the routing is found like Delete; skipped when Before Resource / Tool != After (not supported yet,
-verification.md), when it does not fit its layout (`check_layout_fit`, molding sorting shape taken from
-the routing), when SAP (PLPO via `data/operation_values`) does not have the Before capacity / cavity /
+verification.md), when its whole operation overview is not the layout's template (`check_layout_fit`,
+docs/operation_layouts.md; molding sorting shape taken from the routing) or its machine / tool is not
+the row's Resource / Tool, when SAP (PLPO via `data/operation_values`) does not have the Before capacity / cavity /
 ME / MU / final qty, when After = Before or when SAP already has the After values. CA02 types only base
 quantities and the capacity Operation Details (base qty, cavity, ME, MU), never work centers, texts or
 setup. Afterwards `OPC_CURRENT / BEFORE / AFTER_CYCLE_TIME` + `OPC_CHECK` are written to the same sheet
@@ -83,8 +84,8 @@ Choices made while building:
   Some departments (e.g. **PLT**) have no tool or lubricant to tell routings apart, so when more
   than one active routing matches, the row is skipped with `N routings match (G/C, ...), fill
   group / group counter` instead of deleting the first match.
-- **Copy source**: rules in `docs/verification.md` C (a source with the wrong sorting shape is
-  never copied; a layout misfit otherwise is a Plan warning).
+- **Copy source**: rules in `docs/verification.md` C (a source with the wrong sorting shape or
+  whose whole operation overview is not the layout's template is never copied, docs/operation_layouts.md).
 - **Copy source override**: the planner writes its pick to `COPY_FROM_PLANNED` (information only).
   To copy from another routing, type group / counter in `COPY_FROM_GROUP` / `COPY_FROM_GC`; only
   the user fills these, so the planner's own pick never becomes a fixed override. An override must
@@ -114,10 +115,10 @@ that group + counter in the popup. Reasons:
 |---|---|---|
 | visible before it happens | no - known only after the routing is created | yes - Plan sheet and `COPY_FROM_*` columns, also in `--dry-run` |
 | can be changed by the user | no | yes - type another group / counter |
-| checks the copied operations fit the layout | no - wrong source = values typed on the wrong rows | yes - `check_layout_fit` (sorting step, final step) |
+| checks the copied operations fit the layout | no - wrong source = values typed on the wrong rows | yes - `check_layout_fit`: whole overview incl. sub-operations = layout template (docs/operation_layouts.md) |
 | how the row is picked | by position: first matching row on the visible page | by value: group + counter, through all pages |
 | nothing matches | clicks row -1, the run stops | row skipped / warned with a reason, other rows go on |
-| choice between several valid sources | always the first one | ranked: layout fits, same resource, newest counter |
+| choice between several valid sources | always the first one | only sources that fit the layout; ranked: same resource, newest counter |
 
 What stays the same: always the same material, status 4, no TRIAL / MDTRIAL, YMHI when sorting.
 Risk: Snowflake is ~15 min behind SAP, so a routing changed in the last minutes can be chosen
@@ -677,7 +678,7 @@ layout_for(request) -> OperationLayout                        # MD + sorting -> 
 description(layout, request) -> str                            # blank parts left out, max 40 characters
 operation_values(layout, request) -> list[OperationValue]      # what CreateRouting types, row by row
 missing_inputs(layout, request) -> list[str]
-check_layout_fit(layout, routing) -> list[str]                # warnings: sorting / final step not where expected
+check_layout_fit(layout, routing) -> list[str]                # [] = whole overview is the layout's template
 ```
 
 Difference from the design: `description` is a tuple of parts, not a format string; detail

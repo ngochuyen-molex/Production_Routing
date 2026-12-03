@@ -186,8 +186,9 @@ A wrong source puts values on the wrong operation rows. Code: `MaterialRoutings.
 | Same material | routings of the row's material only (other materials: backlog) | skip |
 | Usable | status 4, deletion flag not set; **normal resource -> normal routing only, trial resource (`MDTRIAL`, `PLTTRIAL`, `ASTRIAL`, `ASMTRIAL`, `STPTRIAL`) -> trial routing only** (H) | skip |
 | **Same sorting shape** | request has `Sorting/ Lubricant` -> source **must have** a YMHI sorting step; request without -> source **must not** have one | skip: `no routing of this material to copy from with a YMHI sorting step` |
-| Preference | 1. fits the layout, 2. same resource, 3. same sorting work center, 4. newest group counter | - |
-| Override `COPY_FROM_GROUP` / `_GC` | must be usable **and** have the same sorting shape | skip: `COPY_FROM M0527609/15 must be a routing with a YMHI sorting step` |
+| **Fits the layout** (2026-12-03) | the whole operation overview, incl. the mold / die sub-operation, is the layout's template row by row: operation / sub-operation number, control key, TMC / XQA, YMHI on the sorting row, a known packing work center (`layouts/catalog.py`, docs/operation_layouts.md). A misfit is never copied | skip: `... (status 4, not flagged, layout MD)` |
+| Preference | 1. same resource, 2. same sorting work center, 3. newest group counter | - |
+| Override `COPY_FROM_GROUP` / `_GC` | must be usable, have the same sorting shape **and fit the layout** | skip: `COPY_FROM M0527609/15 must be a routing with a YMHI sorting step` / `copy source M0527609/15 does not fit MD: 4 rows, expected 5` (whole overview on the Plan sheet) |
 
 **Sorting step = an operation, not the name.** A routing has sorting when an operation **after
 0020** has a work center starting with `YMHI` (Snowflake PLPO + CRHD, `Routing.has_sorting`). The
