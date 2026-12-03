@@ -27,12 +27,24 @@ class OperationSlot:
 
 
 @dataclass(frozen=True)
+class RowTemplate:
+    """One line of the operation overview a routing must have to fit the layout
+    (docs/operation_layouts.md). work_centers: allowed values, () = any (machine / tool, typed or
+    checked against the request); prefix: work center must start with it (YMHI-1, YMHI-9, ...)."""
+    label: str                              # '0020' main operation, '0020/0010' sub-operation
+    control_key: str
+    work_centers: tuple[str, ...] = ()
+    prefix: str = ""
+
+
+@dataclass(frozen=True)
 class OperationLayout:
     id: str
     description: tuple[str, ...]            # routing description parts, joined with " - "; blank parts left out
     slots: tuple[OperationSlot, ...]
     allocate_components: bool = True
     verified: bool = False
+    template: tuple[RowTemplate, ...] = ()  # the whole overview, row 0 first (layouts/select.check_layout_fit)
 
     def slot(self, role):
         return next((s for s in self.slots if s.role is role), None)
@@ -50,32 +62,47 @@ class OperationLayout:
 _LINE_DETAILS = (("base_qty", CAPACITY), ("cavity", "tool_cavity"),
                  ("efficiency", "efficiency"), ("utilization", "utilization"))
 
+# Whole overview per layout, from Snowflake 2026-12-03 (docs/operation_layouts.md). Packing work
+# centers: only the variants seen on that shape; a rare other one (e.g. OAINS) = skip for review.
+_SETUP = RowTemplate("0005", "PP07", ("TMC",))
+_INSPECTION = RowTemplate("0010", "PPQM", ("XQA",))
+_MACHINE = RowTemplate("0020", "PP01")
+_TOOL = RowTemplate("0020/0010", "PPSB")
+_FLAT = (_INSPECTION, _MACHINE)                         # AS / PLT rows 0-1
+_LINE = (_SETUP, _INSPECTION, _MACHINE, _TOOL)          # STP / MD rows 0-3
+
 LAYOUTS = {
     "AS": OperationLayout(
         "AS", ("resource", "material"),
         (OperationSlot(Role.PRODUCTION, 1, RESOURCE, CAPACITY),
-         OperationSlot(Role.FINAL, 2, KEEP, CAPACITY))),
+         OperationSlot(Role.FINAL, 2, KEEP, CAPACITY)),
+        template=_FLAT + (RowTemplate("0030", "PP94", ("AS_PKGA",)),)),
     "PLT": OperationLayout(
         "PLT", ("resource", "material", "tool"),             # tool optional: plating often has none
         (OperationSlot(Role.PRODUCTION, 1, RESOURCE, CAPACITY),
          OperationSlot(Role.FINAL, 2, KEEP, CAPACITY)),
-        allocate_components=False),          # plating needs a new BOM (architecture.md 4.1)
+        allocate_components=False,           # plating needs a new BOM (architecture.md 4.1)
+        template=_FLAT + (RowTemplate("0030", "PP94", ("OPMINS",)),)),
     "STP": OperationLayout(
         "STP", ("resource", "material", "tool"),
         (OperationSlot(Role.PRODUCTION, 2, RESOURCE, details=_LINE_DETAILS),
          OperationSlot(Role.TOOL, 3, TOOL, details=(("op_text", WORK_CENTER_TEXT),) + _LINE_DETAILS),
-         OperationSlot(Role.FINAL, 4, KEEP, CAPACITY_X_CAVITY))),
+         OperationSlot(Role.FINAL, 4, KEEP, CAPACITY_X_CAVITY)),
+        template=_LINE + (RowTemplate("0030", "PP94", ("OOOMINS", "OOOOMINS")),)),
     "MD": OperationLayout(
         "MD", ("resource", "material", "tool"),
         (OperationSlot(Role.PRODUCTION, 2, RESOURCE,
                        details=(("op_text", MACHINE_NAME),) + _LINE_DETAILS + (("setup", "one"),)),
          OperationSlot(Role.TOOL, 3, TOOL, details=(("op_text", WORK_CENTER_TEXT),) + _LINE_DETAILS),
-         OperationSlot(Role.FINAL, 4, KEEP, CAPACITY_X_CAVITY))),
+         OperationSlot(Role.FINAL, 4, KEEP, CAPACITY_X_CAVITY)),
+        template=_LINE + (RowTemplate("0030", "PP94", ("OMINS", "OMMINS")),)),
     "MD_SORTING": OperationLayout(
         "MD_SORTING", ("resource", "tool", "sorting"),
         (OperationSlot(Role.PRODUCTION, 2, RESOURCE,
                        details=(("op_text", MACHINE_NAME),) + _LINE_DETAILS + (("setup", "one"),)),
          OperationSlot(Role.TOOL, 3, TOOL, details=(("op_text", WORK_CENTER_TEXT),) + _LINE_DETAILS),
          OperationSlot(Role.SORTING, 4, SORTING, SORTING_CAPACITY),
-         OperationSlot(Role.FINAL, 5, KEEP, CAPACITY_X_CAVITY))),
+         OperationSlot(Role.FINAL, 5, KEEP, CAPACITY_X_CAVITY)),
+        template=_LINE + (RowTemplate("0030", "PP96", prefix="YMHI"),
+                          RowTemplate("0040", "PP94", ("OMINS",)))),
 }
