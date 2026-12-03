@@ -123,7 +123,7 @@ routing change-template "C:\path\change.xlsx"
 ```
 
 Without `--dept` the Dept column stays blank: fill it before `run-change`. Packing, Print Queue,
-MM Ratio, Length of Break and Maintenance are not routing and are dropped.
+MM Ratio, Length of Break, Maintenance, Expected Completion Date and Changed Reason are dropped.
 
 A row is **skipped** (reason in `RESULT_ROUTING`) when the routing is not found or several match,
 Before and After Resource / Tool differ (not supported yet), the routing's whole operation overview
@@ -133,9 +133,10 @@ SAP does not have the Before values (e.g. `before capacity 900 ≠ SAP 837`), Af
 already has the After values. Otherwise CA02 types only base quantities and capacity / cavity /
 ME / MU in Operation Details, then saves; work centers, texts and setup are never touched.
 
-`run-change` also writes the OpCenter cycle time (same formula as `opc add-tpm`, OpCenter is not
-updated): `OPC_CURRENT_CYCLE_TIME`, `OPC_BEFORE_CYCLE_TIME`, `OPC_AFTER_CYCLE_TIME` and `OPC_CHECK`
-(`match` / `already After` / `current X ≠ before Y` / `not in OpCenter`).
+`run-change` also writes, OpCenter is not updated: `OPC_AFTER_CYCLE_TIME` (the value to enter,
+same formula as `opc add-tpm`, from the After values) and `OPC_CURRENT_CYCLE_TIME` (what OpCenter
+has today, for reference; `not found` / `several values` / `OpCenter not read` when there is no
+single value).
 
 ## Setup (once)
 

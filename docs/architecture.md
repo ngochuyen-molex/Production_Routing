@@ -31,15 +31,16 @@ Scope = the UiPath files the user runs (`docs/uipath_flows.md` 1.1) and what the
 
 Change (request form `4-OE-0001-04`, Before / After): `routing import-change FORM [--dept MD]` writes a
 flat change template next to the form (the form is never changed; packing / print queue / MM ratio /
-break / maintenance columns are dropped). `routing run-change FILE` plans and runs only the routing
+break / maintenance / completion date / reason columns are dropped). `routing run-change FILE` plans and runs only the routing
 phase: the routing is found like Delete; skipped when Before Resource / Tool != After (not supported yet,
 verification.md), when its whole operation overview is not the layout's template (`check_layout_fit`,
 docs/operation_layouts.md; molding sorting shape taken from the routing) or its machine / tool is not
 the row's Resource / Tool, when SAP (PLPO via `data/operation_values`) does not have the Before capacity / cavity /
 ME / MU / final qty, when After = Before or when SAP already has the After values. CA02 types only base
 quantities and the capacity Operation Details (base qty, cavity, ME, MU), never work centers, texts or
-setup. Afterwards `OPC_CURRENT / BEFORE / AFTER_CYCLE_TIME` + `OPC_CHECK` are written to the same sheet
-with the add-tpm formula (`opc/cycle_time.py`); OpCenter itself is not updated.
+setup. Afterwards `OPC_AFTER_CYCLE_TIME` (add-tpm formula on the After values, `opc/cycle_time.py`)
+and `OPC_CURRENT_CYCLE_TIME` (OpCenter today, reference only, no comparison) are written to the same
+sheet; OpCenter itself is not updated.
 
 Assign Components (UiPath `main_bom_assignment`): the routing is found like Delete (group / group
 counter, else resource + tool + sorting; several matches -> skip, never guess; flagged -> skip);
